@@ -10,7 +10,6 @@ from datetime import datetime
 import pandas as pd
 import plotly.graph_objects as go
 from dash import Input, Output, State, callback, html, no_update
-from dash.exceptions import PreventUpdate
 
 from .config import DATA_DIR, LAST_VIEW_FILE
 from .constants import COLORS, DARK_CHART_LAYOUT
@@ -18,7 +17,7 @@ from .upload_handler import process_apkg_upload
 from anki.errors import SyncError
 
 from .anki_sync import sync_from_ankiweb, login, is_logged_in, get_last_sync_time
-from .layout import create_stat_item
+from .layout import create_stat_item, PANEL_VIEWS, RANGE_EXEMPT
 from .charts_session import (
     create_daily_reviews_chart,
     create_future_load_chart,
@@ -461,51 +460,86 @@ def run_forecast_simulation(_n, days, retention, new_per_day, max_reviews, deck_
 
 
 # ---------------------------------------------------------------------------
-# Callback: Update session charts (2 figures)
+# Callbacks: Panels with views (PANEL_VIEWS); only the selected view is built
 # ---------------------------------------------------------------------------
 
-@callback(
-    [
-        Output('chart-daily-reviews', 'figure'),
-        Output('chart-future-load', 'figure'),
-    ],
-    [Input('session-time-range', 'value'),
-     Input('xaxis-mode', 'value'),
-     Input('backup-refresh-token', 'data'),
-     Input('deck-filter', 'value')],
-    prevent_initial_call=False
-)
+# view -> (title, figure builder, message when there's nothing to plot; None =
+# the Range filter's or, for range-exempt views, "Not enough reviews yet").
+# Builders take (deck_id, review_days, cutoff, use_sessions).
+_VIEWS = {
+    'daily-reviews': ('Daily Reviews', lambda d, days, cut, ses: create_daily_reviews_chart(
+        get_daily_reviews(days, deck_id=d),
+        load_df=since(get_load_timeseries(deck_id=d), cut), use_sessions=ses), None),
+    'review-speed': ('Review Speed', lambda d, days, cut, ses: create_efficiency_chart(
+        get_session_data(days, deck_id=d), use_sessions=ses), None),
+    'hourly': ('Hourly Performance', lambda d, days, cut, ses: create_hourly_chart(
+        get_hourly_stats(days, deck_id=d)), None),
+    'fatigue': ('Session Fatigue', lambda d, days, cut, ses: create_fatigue_chart(
+        get_fatigue_curve(deck_id=d)), None),
+    'retention': ('Retention', lambda d, days, cut, ses: create_retention_chart(
+        since(get_retention_timeseries(deck_id=d), cut)), None),
+    'recall-rate': ('Recall Rate', lambda d, days, cut, ses: create_success_rate_chart(
+        get_session_data(days, deck_id=d), use_sessions=ses), None),
+    'stability': ('Stability Distribution', lambda d, days, cut, ses: create_stability_distribution_chart(
+        get_card_data(deck_id=d)), 'No review cards in this deck yet'),
+    'difficulty': ('Difficulty Distribution', lambda d, days, cut, ses: (
+        None if get_card_data(deck_id=d).empty
+        else create_difficulty_distribution_chart(get_card_data(deck_id=d))),
+        'No review cards in this deck yet'),
+    'upcoming': ('Upcoming Reviews', lambda d, days, cut, ses: create_future_load_chart(
+        get_future_load_forecast(365, deck_id=d), days_ahead=365), 'Nothing due in the next year'),
+    'load-trend': ('Load Trend', lambda d, days, cut, ses: create_load_timeseries_chart(
+        since(get_load_timeseries(deck_id=d), cut),
+        use_sessions=ses, session_dates=get_session_dates(deck_id=d)), None),
+    'load-intro': ('Load by Introduction', lambda d, days, cut, ses: create_load_by_introduction_chart(
+        _introduced_since(d, cut), use_sessions=ses, session_dates=get_session_dates(deck_id=d)), None),
+    'lapse-load': ('Lapse Load', lambda d, days, cut, ses: create_lapse_load_chart(
+        get_lapse_load(deck_id=d)), 'No review cards in this deck yet'),
+}
+
+
+def _introduced_since(deck_id, cutoff):
+    df = get_load_by_introduction(deck_id=deck_id)
+    return df if cutoff is None or df.empty else df[df['intro_date'] >= cutoff]
+
+
 @per_db
-def update_session_charts(time_range, xaxis_mode, _refresh_token, deck_value):
-    """Update session charts based on time range and x-axis mode."""
+def _view_figure(view, deck_value, time_range, xaxis_mode):
+    """One panel view's figure (cached)."""
+    title, build, message = _VIEWS[view]
     review_days = parse_time_range(time_range)
-    deck_id = parse_deck(deck_value)
-    forecast_days = 365
+    fig = build(parse_deck(deck_value), review_days, range_cutoff(review_days),
+                xaxis_mode == 'sessions')
+    if message is None:
+        message = 'Not enough reviews yet' if view in RANGE_EXEMPT else _no_reviews(review_days)
+    return _dates_as_ms(*_or_empty((fig, title, message)))[0]
 
-    fig_daily = create_daily_reviews_chart(
-        get_daily_reviews(review_days, deck_id=deck_id),
-        load_df=since(get_load_timeseries(deck_id=deck_id), range_cutoff(review_days)),
-        use_sessions=(xaxis_mode == 'sessions'))
-    fig_forecast = create_future_load_chart(
-        get_future_load_forecast(forecast_days, deck_id=deck_id), days_ahead=forecast_days)
 
-    return _dates_as_ms(*_or_empty(
-        (fig_daily, 'Daily Reviews', _no_reviews(review_days)),
-        (fig_forecast, 'Upcoming Reviews', 'Nothing due in the next year'),
-    ))
+def update_panel_view(view, time_range, xaxis_mode, _refresh_token, deck_value):
+    """A panel's selected view, and its Range tag."""
+    return _view_figure(view, deck_value, time_range, xaxis_mode), RANGE_EXEMPT.get(view, '')
+
+
+for _panel in PANEL_VIEWS:
+    callback(
+        [Output(_panel, 'figure'), Output(f'{_panel}-tag', 'children')],
+        [Input(f'{_panel}-view', 'value'),
+         Input('session-time-range', 'value'),
+         Input('xaxis-mode', 'value'),
+         Input('backup-refresh-token', 'data'),
+         Input('deck-filter', 'value')],
+    )(update_panel_view)
 
 
 # ---------------------------------------------------------------------------
-# Callback: Update card charts (6 figures)
+# Callback: Update card charts (4 figures)
 # ---------------------------------------------------------------------------
 
 @callback(
     [
         Output('chart-known-words', 'figure'),
-        Output('chart-retention', 'figure'),
         Output('chart-calibration', 'figure'),
         Output('chart-retrievability-dist', 'figure'),
-        Output('chart-stability-dist', 'figure'),
         Output('chart-retention-workload', 'figure'),
     ],
     [Input('backup-refresh-token', 'data'),
@@ -524,9 +558,8 @@ def update_card_charts(_refresh_token, deck_value, time_range, xaxis_mode):
 
 # The card callback's charts in output order: (title, follows the Range filter)
 _CARD_CHARTS = [
-    ('Known Cards', True), ('Retention', True), ('FSRS Calibration', False),
-    ('Retrievability Distribution', False), ('Stability Distribution', False),
-    ('Retention ⇄ Workload Tradeoff', False),
+    ('Known Cards', True), ('FSRS Calibration', False),
+    ('Retrievability Distribution', False), ('Retention ⇄ Workload Tradeoff', False),
 ]
 
 
@@ -535,7 +568,6 @@ def _card_charts(deck_value, time_range):
     """The card chart figures (cached; kept apart from the last-view write)."""
     deck_id = parse_deck(deck_value)
     review_days = parse_time_range(time_range)
-    cutoff = range_cutoff(review_days)
     cards_df = get_card_data(deck_id=deck_id)
 
     if cards_df.empty:
@@ -543,96 +575,16 @@ def _card_charts(deck_value, time_range):
                            for title, _ in _CARD_CHARTS))
 
     figs = (
-        create_known_words_chart(since(get_known_words_timeseries(deck_id=deck_id), cutoff)),
-        create_retention_chart(since(get_retention_timeseries(deck_id=deck_id), cutoff)),
+        create_known_words_chart(since(get_known_words_timeseries(deck_id=deck_id),
+                                       range_cutoff(review_days))),
         create_calibration_chart(
             get_calibration_data(deck_id=deck_id),
             summary=get_calibration_summary(deck_id=deck_id),
         ),
         create_retrievability_distribution_chart(cards_df),
-        create_stability_distribution_chart(cards_df),
         create_retention_workload_chart(get_retention_workload_curve(deck_id=deck_id)),
     )
     no_reviews = _no_reviews(review_days)
     return _dates_as_ms(*_or_empty(*(
         (fig, title, no_reviews if ranged else 'Not enough reviews yet')
         for fig, (title, ranged) in zip(figs, _CARD_CHARTS))))
-
-
-# ---------------------------------------------------------------------------
-# Callbacks: More charts (computed only while open)
-# ---------------------------------------------------------------------------
-
-@callback(
-    [Output('extra-charts', 'style'),
-     Output('extras-toggle', 'children')],
-    Input('extras-toggle', 'n_clicks'),
-    prevent_initial_call=True,
-)
-def toggle_extra_charts(n_clicks):
-    """Show or hide the More charts grid."""
-    if n_clicks % 2:
-        return {}, 'Fewer charts ▾'
-    return {'display': 'none'}, 'More charts ▸'
-
-
-@callback(
-    [
-        Output('chart-recall-rate', 'figure'),
-        Output('chart-hourly', 'figure'),
-        Output('chart-review-speed', 'figure'),
-        Output('chart-fatigue', 'figure'),
-        Output('chart-load-trend', 'figure'),
-        Output('chart-lapse-load', 'figure'),
-        Output('chart-load-intro', 'figure'),
-        Output('chart-difficulty-dist', 'figure'),
-    ],
-    [Input('extras-toggle', 'n_clicks'),
-     Input('session-time-range', 'value'),
-     Input('xaxis-mode', 'value'),
-     Input('backup-refresh-token', 'data'),
-     Input('deck-filter', 'value')],
-    prevent_initial_call=True,
-)
-def update_extra_charts(n_clicks, time_range, xaxis_mode, _refresh_token, deck_value):
-    """The More charts figures; nothing is computed while the section is closed."""
-    if not n_clicks or not n_clicks % 2:
-        raise PreventUpdate
-    return _extra_charts(deck_value, time_range, xaxis_mode)
-
-
-@per_db
-def _extra_charts(deck_value, time_range, xaxis_mode):
-    deck_id = parse_deck(deck_value)
-    use_sessions = (xaxis_mode == 'sessions')
-    review_days = parse_time_range(time_range)
-    cutoff = range_cutoff(review_days)
-    session_df = get_session_data(review_days, deck_id=deck_id)
-    cards_df = get_card_data(deck_id=deck_id)
-    session_dates = get_session_dates(deck_id=deck_id)
-
-    intro_df = get_load_by_introduction(deck_id=deck_id)
-    if cutoff is not None and not intro_df.empty:
-        intro_df = intro_df[intro_df['intro_date'] >= cutoff]
-
-    no_reviews = _no_reviews(review_days)
-    no_cards = 'No review cards in this deck yet'
-    return _dates_as_ms(*_or_empty(
-        (create_success_rate_chart(session_df, use_sessions=use_sessions),
-         'Recall Rate', no_reviews),
-        (create_hourly_chart(get_hourly_stats(review_days, deck_id=deck_id)),
-         'Hourly Performance', no_reviews),
-        (create_efficiency_chart(session_df, use_sessions=use_sessions),
-         'Review Speed', no_reviews),
-        (create_fatigue_chart(get_fatigue_curve(deck_id=deck_id)),
-         'Session Fatigue', 'Not enough reviews yet'),
-        (create_load_timeseries_chart(since(get_load_timeseries(deck_id=deck_id), cutoff),
-                                      use_sessions=use_sessions, session_dates=session_dates),
-         'Load Trend', no_reviews),
-        (create_lapse_load_chart(get_lapse_load(deck_id=deck_id)), 'Lapse Load', no_cards),
-        (create_load_by_introduction_chart(intro_df, use_sessions=use_sessions,
-                                           session_dates=session_dates),
-         'Load by Introduction', no_reviews),
-        (create_difficulty_distribution_chart(cards_df) if not cards_df.empty else None,
-         'Difficulty Distribution', no_cards),
-    ))

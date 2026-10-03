@@ -24,72 +24,62 @@ DEFAULT_GRID = [
     ('chart-future-load', 2), ('chart-retention-workload', 1),
 ]
 
-# "More charts": collapsed below the simulator, computed only once opened.
-# Fixed layout: (chart id, width in columns).
-EXTRA_CHARTS = [
-    ('chart-recall-rate', 2), ('chart-hourly', 1),
-    ('chart-review-speed', 2), ('chart-fatigue', 1),
-    ('chart-load-trend', 2), ('chart-lapse-load', 1),
-    ('chart-load-intro', 2), ('chart-difficulty-dist', 1),
-]
+# Panels with alternate views, picked with tabs in the panel's corner; the
+# first is the default. Only the selected view is computed.
+PANEL_VIEWS = {
+    'chart-daily-reviews': [('Daily', 'daily-reviews'), ('Speed', 'review-speed'),
+                            ('By hour', 'hourly'), ('Fatigue', 'fatigue')],
+    'chart-retention': [('Monthly', 'retention'), ('Daily', 'recall-rate')],
+    'chart-stability-dist': [('Stability', 'stability'), ('Difficulty', 'difficulty')],
+    'chart-future-load': [('Upcoming', 'upcoming'), ('Load', 'load-trend'),
+                          ('By intro', 'load-intro'), ('By lapses', 'lapse-load')],
+}
 
 
-def _segmented(component_id, options, value=None):
+def _segmented(component_id, options, value=None, small=False):
     """A segmented toggle (radio items styled as joined buttons); remembers its value."""
     return dcc.RadioItems(
         id=component_id,
         options=[{'label': label, 'value': v} for label, v in options],
         value=value or options[0][1],
         persistence=True, persistence_type='local',
-        className='segmented',
+        className='segmented segmented--small' if small else 'segmented',
     )
 
 
-# Charts the Range filter doesn't apply to, with the period they show instead
-_RANGE_EXEMPT = {
-    'chart-future-load': 'Next 365d',
+# Charts (by panel id, or by view for panels with views) the Range filter
+# doesn't apply to, with the period they show instead
+RANGE_EXEMPT = {
+    'upcoming': 'Next 365d',
     'chart-retrievability-dist': 'Now',
-    'chart-stability-dist': 'Now',
+    'stability': 'Now',
+    'difficulty': 'Now',
+    'lapse-load': 'Now',
     'chart-retention-workload': 'Now',
     'chart-calibration': 'All time',
-    'chart-difficulty-dist': 'Now',
-    'chart-lapse-load': 'Now',
-    'chart-fatigue': 'All time',
+    'fatigue': 'All time',
 }
 
 
-def _range_tag(chart_id):
-    tag = _RANGE_EXEMPT.get(chart_id)
-    return tag and html.Span(tag, className='grid-panel__tag',
-                             title='The Range filter doesn’t apply to this chart')
-
-
 def _grid_panel(chart_id, width):
-    """One chart in the grid, with a move grip and a right-edge resize handle."""
+    """
+    One chart in the grid, with a move grip and a right-edge resize handle,
+    plus view tabs for panels in PANEL_VIEWS. The Range tag is updated with
+    the view (see the view callbacks).
+    """
+    views = PANEL_VIEWS.get(chart_id)
     return html.Div([
         html.Div([
-            _range_tag(chart_id),
+            views and _segmented(f'{chart_id}-view', views, small=True),
+            html.Span(RANGE_EXEMPT.get(views[0][1] if views else chart_id),
+                      id=f'{chart_id}-tag', className='grid-panel__tag',
+                      title='The Range filter doesn’t apply to this chart'),
             html.Span('⠿', className='grid-panel__grip', title='Drag to move'),
         ], className='grid-panel__corner'),
         dcc.Graph(id=chart_id, config={'displayModeBar': False}, responsive=True,
                   style={'height': '100%', **DARK_BG}),
         html.Div(className='grid-panel__resize', title='Drag to resize'),
     ], className='chart-panel grid-panel', **{'data-id': chart_id, 'data-w': str(width)})
-
-
-def create_extra_charts_section():
-    """The "More charts" toggle and its (initially hidden) fixed chart grid."""
-    return html.Div([
-        html.Button('More charts ▸', id='extras-toggle', className='extras-toggle'),
-        html.Div([
-            html.Div([
-                html.Div(_range_tag(cid), className='grid-panel__corner'),
-                dcc.Graph(id=cid, config={'displayModeBar': False}, responsive=True,
-                          style={'height': '100%', **DARK_BG}),
-            ], className='chart-panel grid-panel', style={'gridColumn': f'span {w}'})
-            for cid, w in EXTRA_CHARTS
-        ], id='extra-charts', className='chart-grid', style={'display': 'none'}),
-    ], className='extras-section')
 
 
 def _sim_input(label, input_id, value, suffix=None, **input_kwargs):
@@ -265,9 +255,6 @@ def create_main_layout():
 
             # ── Forecast Simulator ──
             create_simulator_section(),
-
-            # ── More charts (lazy) ──
-            create_extra_charts_section(),
 
         ], className='dashboard'),
     ])

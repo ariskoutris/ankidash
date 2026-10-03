@@ -135,6 +135,7 @@ INDEX_STRING = '''
             .segmented label:last-child { border-radius: 0 3px 3px 0; }
             .segmented label:hover { color: #e0e0e0; }
             .segmented input { display: none; }
+            .segmented--small label { padding: 0 6px; font-size: 10px; line-height: 16px; }
             .segmented label:has(input:checked) {
                 color: #fff; background: #5b8dff; border-color: #5b8dff;
             }
@@ -216,6 +217,7 @@ INDEX_STRING = '''
                 position: absolute; top: 3px; right: 18px; z-index: 2;
                 display: flex; align-items: center; gap: 4px;
             }
+            .grid-panel__tag:empty { display: none; }
             .grid-panel__tag {
                 padding: 1px 6px; border: 1px solid #2a2d3a; border-radius: 3px;
                 font-size: 10px; color: #8b8fa3; cursor: help; user-select: none;
@@ -264,15 +266,6 @@ INDEX_STRING = '''
                 .grid-panel { grid-column: auto !important; }
                 .grid-panel__resize { display: none; }
             }
-
-            /* More charts */
-            .extras-section { margin-top: 20px; }
-            .extras-toggle {
-                display: block; width: 100%; padding: 8px; margin-bottom: 8px;
-                background: #111217; border: 1px solid #2a2d3a; border-radius: 4px;
-                color: #8b8fa3; font: inherit; font-size: 13px; cursor: pointer;
-            }
-            .extras-toggle:hover { color: #e0e0e0; border-color: #3a3e50; }
 
             /* Forecast simulator */
             .sim-section { margin-top: 20px; }
@@ -426,12 +419,12 @@ INDEX_STRING = '''
            title attribute (pywebview doesn't show native title tooltips). */
         (function () {
             var HINTS = {
-                'chart-daily-reviews': {
+                'daily-reviews': {
                     title: 'Cards reviewed each study day, with the scheduled review rate: the reviews per day your current intervals call for. Reviewing less than it builds a backlog.',
                     x: 'Calendar date (or session index in sessions mode).',
                     y: 'Reviews per day.'
                 },
-                'chart-retention': {
+                'retention': {
                     title: 'Share of reviews recalled each month vs what FSRS predicted. Reviews within a day of the previous one (learning steps) are left out.',
                     y: 'Percent of reviews rated Hard, Good or Easy.'
                 },
@@ -439,7 +432,7 @@ INDEX_STRING = '''
                     title: 'Estimated cards known over time, summing the retrievability of every seen card.',
                     y: 'Number of known cards.'
                 },
-                'chart-future-load': {
+                'upcoming': {
                     title: 'Upcoming due cards as a calendar heatmap, with a 7-day average trend.',
                     y: 'Average cards due per day.'
                 },
@@ -453,7 +446,7 @@ INDEX_STRING = '''
                     x: 'Probability of recalling the card now.',
                     y: 'Number of cards.'
                 },
-                'chart-stability-dist': {
+                'stability': {
                     title: 'Distribution of memory stability across your cards.',
                     x: 'Days until recall falls to 90%.',
                     y: 'Number of cards.'
@@ -463,42 +456,42 @@ INDEX_STRING = '''
                     x: 'Desired retention setting.',
                     y: 'Review time relative to the current setting, including relearning after lapses.'
                 },
-                'chart-hourly': {
+                'hourly': {
                     title: 'Review activity and accuracy broken down by hour of day.',
                     x: 'Reviews done in that hour.',
                     y: 'Hour of day (0 to 23).'
                 },
-                'chart-recall-rate': {
+                'recall-rate': {
                     title: 'Share of reviews answered correctly over time.',
                     x: 'Calendar date (or session index in sessions mode).',
                     y: 'Percent of reviews rated Hard, Good or Easy.'
                 },
-                'chart-review-speed': {
+                'review-speed': {
                     title: 'Average seconds spent per card over time.',
                     x: 'Calendar date (or session index in sessions mode).',
                     y: 'Seconds spent per card.'
                 },
-                'chart-difficulty-dist': {
+                'difficulty': {
                     title: 'Distribution of FSRS difficulty across your cards.',
                     x: 'FSRS difficulty (0 easy to 10 hard).',
                     y: 'Number of cards.'
                 },
-                'chart-load-intro': {
+                'load-intro': {
                     title: 'Estimated scheduled review rate contributed by cards, grouped by when they were introduced.',
                     x: 'Month the cards were first introduced.',
                     y: 'Estimated reviews per day from those cards (Σ 1/stored interval).'
                 },
-                'chart-load-trend': {
+                'load-trend': {
                     title: 'Estimated scheduled review rate over time, reconstructed from stored review intervals.',
                     x: 'Calendar date.',
                     y: 'Estimated reviews per day from stored intervals (Σ 1/interval).'
                 },
-                'chart-lapse-load': {
+                'lapse-load': {
                     title: 'Estimated scheduled review rate from cards with each lapse count.',
                     x: 'Number of times the card has lapsed.',
                     y: 'Estimated reviews per day from those cards (Σ 1/stored interval).'
                 },
-                'chart-fatigue': {
+                'fatigue': {
                     title: 'Success rate as a study session progresses.',
                     x: 'Card position within a session.',
                     y: 'Percent of reviews rated Hard, Good or Easy at that position.'
@@ -528,7 +521,9 @@ INDEX_STRING = '''
                 }
                 var label = e.target.closest('.gtitle, .xtitle, .ytitle');
                 var graph = label && label.closest('.dash-graph');
-                var tips = graph && HINTS[graph.id];
+                // Panels with views: hints follow the selected view
+                var view = graph && graph.parentNode.querySelector('.segmented input:checked');
+                var tips = graph && HINTS[view ? view.value : graph.id];
                 var key = label && (label.classList.contains('gtitle') ? 'title'
                     : label.classList.contains('xtitle') ? 'x' : 'y');
                 var message = tagged ? tagged.dataset.hint : tips && tips[key];

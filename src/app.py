@@ -11,7 +11,7 @@ import dash
 from dash import dcc
 
 from .constants import INDEX_STRING
-from .layout import create_main_layout
+from .layout import create_main_layout, PANEL_VIEWS
 from .anki_sync import sync_from_ankiweb
 from .config import DATA_DIR, get_last_view
 from .data_loader import data_version, get_deck_list
@@ -59,8 +59,9 @@ def _warm_up():
         if deck != 'all' and deck not in {str(d['id']) for d in get_deck_list()}:
             deck = 'all'
         callbacks.update_overview_container(0, '/', deck)
-        callbacks.update_session_charts(time_range, xaxis_mode, 0, deck)
         callbacks._card_charts(deck, time_range)
+        for views in PANEL_VIEWS.values():  # each panel's default view
+            callbacks._view_figure(views[0][1], deck, time_range, xaxis_mode)
     except Exception as e:
         print(f"  Cache warm-up skipped: {e}")
 
