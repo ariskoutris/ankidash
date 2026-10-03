@@ -57,6 +57,45 @@ def create_known_words_chart(df):
     return fig
 
 
+def create_retention_chart(df):
+    """
+    Monthly observed recall (Wilson 95% CI error bars) vs FSRS's predicted
+    recall. Missing months break the lines. Input from
+    fsrs_engine.get_retention_timeseries.
+    """
+    if df.empty:
+        return go.Figure()
+
+    months = pd.date_range(df['date'].min(), df['date'].max(), freq='MS')
+    d = df.set_index('date').reindex(months).rename_axis('date').reset_index()
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=d['date'], y=d['predicted'], mode='lines', name='FSRS predicted',
+        line=dict(color=COLORS['text_secondary'], width=1.5, dash='dot'),
+        hovertemplate='Predicted: %{y:.0%}<extra></extra>',
+    ))
+    fig.add_trace(go.Scatter(
+        x=d['date'], y=d['observed'], mode='lines+markers', name='Observed',
+        line=dict(color=COLORS['success'], width=2), marker=dict(size=6),
+        error_y=dict(type='data', symmetric=False,
+                     array=d['ci_high'] - d['observed'], arrayminus=d['observed'] - d['ci_low'],
+                     color='rgba(45, 212, 168, 0.4)', thickness=1, width=0),
+        customdata=d['n'],
+        hovertemplate='Observed: %{y:.0%} (%{customdata:.0f} reviews)<extra></extra>',
+    ))
+
+    fig.update_layout(
+        title='Retention',
+        yaxis_title='Recalled',
+        hovermode='x unified',
+        **DARK_CHART_LAYOUT,
+    )
+    fig.update_xaxes(**DARK_CHART_AXIS)
+    fig.update_yaxes(tickformat='.0%', **DARK_CHART_AXIS)
+    return fig
+
+
 def create_load_timeseries_chart(df, use_sessions=False, session_dates=None):
     """
     Historical scheduled review rate (Σ 1/interval) over time.
@@ -213,6 +252,83 @@ def create_lapse_load_chart(df):
     return fig
 
 
+def create_fatigue_chart(df):
+    """
+    Accuracy vs position within a study session, with Wilson 95% CI band.
+    Input from fsrs_engine.get_fatigue_curve.
+    """
+    if df.empty:
+        return go.Figure()
+
+    fig = go.Figure()
+
+    # CI band
+    fig.add_trace(go.Scatter(
+        x=pd.concat([df['position'], df['position'][::-1]]),
+        y=pd.concat([df['ci_high'], df['ci_low'][::-1]]),
+        fill='toself',
+        fillcolor='rgba(41, 182, 246, 0.12)',
+        line=dict(width=0),
+        hoverinfo='skip',
+        showlegend=False,
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=df['position'],
+        y=df['success_rate'],
+        mode='lines+markers',
+        name='Success rate',
+        line=dict(color=COLORS['info'], width=2),
+        marker=dict(size=6),
+        customdata=df['n'],
+        hovertemplate=('Cards %{x:.0f}±5 into session<br>Success rate: %{y:.1f}%'
+                       '<br>Reviews: %{customdata}<extra></extra>'),
+        showlegend=True,
+    ))
+
+    # Answer time on a secondary axis, with its own CI band
+    fig.add_trace(go.Scatter(
+        x=pd.concat([df['position'], df['position'][::-1]]),
+        y=pd.concat([df['time_ci_high'], df['time_ci_low'][::-1]]),
+        fill='toself',
+        fillcolor='rgba(240, 180, 41, 0.12)',
+        line=dict(width=0),
+        yaxis='y2',
+        hoverinfo='skip',
+        showlegend=False,
+    ))
+    fig.add_trace(go.Scatter(
+        x=df['position'],
+        y=df['avg_time_s'],
+        mode='lines+markers',
+        name='Answer time',
+        line=dict(color=COLORS['warning'], width=2, dash='dot'),
+        marker=dict(size=5),
+        yaxis='y2',
+        hovertemplate='Avg answer time: %{y:.1f}s<extra></extra>',
+        showlegend=True,
+    ))
+
+    fig.update_layout(
+        title='Session Fatigue',
+        xaxis_title='Card Position',
+        yaxis_title='Success Rate (%)',
+        yaxis2=dict(
+            title=dict(text='Answer time (s)', font=dict(color='#8b8fa3', size=11)),
+            overlaying='y', side='right',
+            tickmode='sync',  # share gridlines with the left axis
+            showgrid=False, zeroline=False,
+            rangemode='tozero',
+            tickfont=dict(color='#5a5e72', size=10),
+        ),
+        **DARK_CHART_LAYOUT,
+    )
+    fig.update_xaxes(rangemode='tozero', **DARK_CHART_AXIS)
+    fig.update_yaxes(**DARK_CHART_AXIS)
+
+    return fig
+
+
 def create_retention_workload_chart(data):
     """
     Desired retention vs Anki's workload estimate, relative to the current
@@ -344,83 +460,6 @@ def _sim_placeholder(title):
                           font=dict(size=13, color='#5a5e72'))])
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
-    return fig
-
-
-def create_fatigue_chart(df):
-    """
-    Accuracy vs position within a study session, with Wilson 95% CI band.
-    Input from fsrs_engine.get_fatigue_curve.
-    """
-    if df.empty:
-        return go.Figure()
-
-    fig = go.Figure()
-
-    # CI band
-    fig.add_trace(go.Scatter(
-        x=pd.concat([df['position'], df['position'][::-1]]),
-        y=pd.concat([df['ci_high'], df['ci_low'][::-1]]),
-        fill='toself',
-        fillcolor='rgba(41, 182, 246, 0.12)',
-        line=dict(width=0),
-        hoverinfo='skip',
-        showlegend=False,
-    ))
-
-    fig.add_trace(go.Scatter(
-        x=df['position'],
-        y=df['success_rate'],
-        mode='lines+markers',
-        name='Success rate',
-        line=dict(color=COLORS['info'], width=2),
-        marker=dict(size=6),
-        customdata=df['n'],
-        hovertemplate=('Cards %{x:.0f}±5 into session<br>Success rate: %{y:.1f}%'
-                       '<br>Reviews: %{customdata}<extra></extra>'),
-        showlegend=True,
-    ))
-
-    # Answer time on a secondary axis, with its own CI band
-    fig.add_trace(go.Scatter(
-        x=pd.concat([df['position'], df['position'][::-1]]),
-        y=pd.concat([df['time_ci_high'], df['time_ci_low'][::-1]]),
-        fill='toself',
-        fillcolor='rgba(240, 180, 41, 0.12)',
-        line=dict(width=0),
-        yaxis='y2',
-        hoverinfo='skip',
-        showlegend=False,
-    ))
-    fig.add_trace(go.Scatter(
-        x=df['position'],
-        y=df['avg_time_s'],
-        mode='lines+markers',
-        name='Answer time',
-        line=dict(color=COLORS['warning'], width=2, dash='dot'),
-        marker=dict(size=5),
-        yaxis='y2',
-        hovertemplate='Avg answer time: %{y:.1f}s<extra></extra>',
-        showlegend=True,
-    ))
-
-    fig.update_layout(
-        title='Session Fatigue',
-        xaxis_title='Card Position',
-        yaxis_title='Success Rate (%)',
-        yaxis2=dict(
-            title=dict(text='Answer time (s)', font=dict(color='#8b8fa3', size=11)),
-            overlaying='y', side='right',
-            tickmode='sync',  # share gridlines with the left axis
-            showgrid=False, zeroline=False,
-            rangemode='tozero',
-            tickfont=dict(color='#5a5e72', size=10),
-        ),
-        **DARK_CHART_LAYOUT,
-    )
-    fig.update_xaxes(rangemode='tozero', **DARK_CHART_AXIS)
-    fig.update_yaxes(**DARK_CHART_AXIS)
-
     return fig
 
 

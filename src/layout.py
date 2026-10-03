@@ -18,13 +18,19 @@ DARK_BG = {'backgroundColor': '#111217'}
 # default width in columns). Order and widths are adjusted in the browser by
 # src/assets/grid.js and kept in localStorage.
 DEFAULT_GRID = [
-    ('chart-future-load', 2), ('chart-stability-dist', 1),
-    ('chart-daily-reviews', 2), ('chart-retrievability-dist', 1),
-    ('chart-recall-rate', 2), ('chart-difficulty-dist', 1),
-    ('chart-review-speed', 2), ('chart-hourly', 1),
-    ('chart-fatigue', 1), ('chart-load-intro', 1), ('chart-lapse-load', 1),
-    ('chart-known-words', 2), ('chart-retention-workload', 1),
-    ('chart-load-trend', 2), ('chart-calibration', 1),
+    ('chart-known-words', 2), ('chart-retrievability-dist', 1),
+    ('chart-daily-reviews', 2), ('chart-stability-dist', 1),
+    ('chart-retention', 2), ('chart-calibration', 1),
+    ('chart-future-load', 2), ('chart-retention-workload', 1),
+]
+
+# "More charts": collapsed below the simulator, computed only once opened.
+# Fixed layout: (chart id, width in columns).
+EXTRA_CHARTS = [
+    ('chart-recall-rate', 2), ('chart-hourly', 1),
+    ('chart-review-speed', 2), ('chart-fatigue', 1),
+    ('chart-load-trend', 2), ('chart-lapse-load', 1),
+    ('chart-load-intro', 2), ('chart-difficulty-dist', 1),
 ]
 
 
@@ -44,27 +50,46 @@ _RANGE_EXEMPT = {
     'chart-future-load': 'Next 365d',
     'chart-retrievability-dist': 'Now',
     'chart-stability-dist': 'Now',
-    'chart-difficulty-dist': 'Now',
-    'chart-lapse-load': 'Now',
     'chart-retention-workload': 'Now',
     'chart-calibration': 'All time',
+    'chart-difficulty-dist': 'Now',
+    'chart-lapse-load': 'Now',
     'chart-fatigue': 'All time',
 }
 
 
+def _range_tag(chart_id):
+    tag = _RANGE_EXEMPT.get(chart_id)
+    return tag and html.Span(tag, className='grid-panel__tag',
+                             title='The Range filter doesn’t apply to this chart')
+
+
 def _grid_panel(chart_id, width):
     """One chart in the grid, with a move grip and a right-edge resize handle."""
-    tag = _RANGE_EXEMPT.get(chart_id)
     return html.Div([
         html.Div([
-            tag and html.Span(tag, className='grid-panel__tag',
-                              title='The Range filter doesn’t apply to this chart'),
+            _range_tag(chart_id),
             html.Span('⠿', className='grid-panel__grip', title='Drag to move'),
         ], className='grid-panel__corner'),
         dcc.Graph(id=chart_id, config={'displayModeBar': False}, responsive=True,
                   style={'height': '100%', **DARK_BG}),
         html.Div(className='grid-panel__resize', title='Drag to resize'),
     ], className='chart-panel grid-panel', **{'data-id': chart_id, 'data-w': str(width)})
+
+
+def create_extra_charts_section():
+    """The "More charts" toggle and its (initially hidden) fixed chart grid."""
+    return html.Div([
+        html.Button('More charts ▸', id='extras-toggle', className='extras-toggle'),
+        html.Div([
+            html.Div([
+                html.Div(_range_tag(cid), className='grid-panel__corner'),
+                dcc.Graph(id=cid, config={'displayModeBar': False}, responsive=True,
+                          style={'height': '100%', **DARK_BG}),
+            ], className='chart-panel grid-panel', style={'gridColumn': f'span {w}'})
+            for cid, w in EXTRA_CHARTS
+        ], id='extra-charts', className='chart-grid', style={'display': 'none'}),
+    ], className='extras-section')
 
 
 def _sim_input(label, input_id, value, suffix=None, **input_kwargs):
@@ -117,13 +142,13 @@ def create_simulator_section():
     ], className='sim-section')
 
 
-def create_stat_item(value, label, color=COLORS['text_primary'], secondary=False, title=None):
-    """Create a compact stat indicator for the stat strip."""
-    cls = 'stat-item stat-item--secondary' if secondary else 'stat-item'
+def create_stat_item(value, label, sub=None, color=COLORS['text_primary'], title=None):
+    """A stat in the stat strip: value, label, and an optional line of detail below."""
     return html.Div([
         html.Div(value, className='stat-item__value', style={'color': color}),
         html.Div(label, className='stat-item__label'),
-    ], className=cls, title=title)
+        sub and html.Div(sub, className='stat-item__sub'),
+    ], className='stat-item', title=title)
 
 
 def create_main_layout():
@@ -223,22 +248,13 @@ def create_main_layout():
             # ── Stat Strip ──
 
             html.Div([
-                # Primary stats (populated by callback)
-                html.Div(id='stat-upcoming'),
-                html.Div(id='stat-streak'),
-                html.Div(id='stat-recall-rate'),
+                # Populated by callback
+                html.Div(id='stat-known'),
+                html.Div(id='stat-due'),
                 html.Div(id='stat-true-retention'),
-                html.Div(id='stat-overdue'),
-
-                html.Div(className='stat-strip__separator'),
-
-                # Secondary stats
-                html.Div(id='stat-total-reviews'),
-                html.Div(id='stat-total-hours'),
-                html.Div(id='stat-days-active'),
-                html.Div(id='stat-cards-learned'),
-                html.Div(id='stat-avg-retrievability'),
+                html.Div(id='stat-days-studied'),
                 html.Div(id='stat-daily-load'),
+                html.Div(id='stat-totals'),
             ], className='stat-strip'),
 
             # ── Chart Grid (movable / resizable, see assets/grid.js) ──
@@ -249,6 +265,9 @@ def create_main_layout():
 
             # ── Forecast Simulator ──
             create_simulator_section(),
+
+            # ── More charts (lazy) ──
+            create_extra_charts_section(),
 
         ], className='dashboard'),
     ])

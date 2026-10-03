@@ -194,7 +194,8 @@ def get_daily_reviews(review_days: int | None = None, deck_id: int | None = None
         SELECT
             date(r.id/1000, 'unixepoch', 'localtime') as review_date,
             COUNT(*) as daily_reviews,
-            SUM(CASE WHEN r.ease >= 2 THEN 1 ELSE 0 END) as daily_success
+            SUM(CASE WHEN r.ease >= 2 THEN 1 ELSE 0 END) as daily_success,
+            SUM(r.time) / 60000.0 as minutes
         FROM revlog r
         JOIN cards c ON r.cid = c.id
         WHERE r.id > 0
@@ -248,13 +249,13 @@ def get_card_data(deck_id: int | None = None) -> pd.DataFrame:
 
 @per_db
 def get_overview_stats(deck_id: int | None = None) -> dict:
-    """Review cards, review count, hours studied and days since the first review."""
+    """Review cards, review count and hours studied."""
     deck_filter = build_deck_filter(deck_id)
     conn = connect_db()
     review_cards = conn.execute(
         f"SELECT COUNT(*) FROM cards c WHERE c.type = 2 {deck_filter}").fetchone()[0]
-    total_reviews, total_ms, first_ts, last_ts = conn.execute(f"""
-        SELECT COUNT(*), SUM(r.time), MIN(r.id/1000), MAX(r.id/1000)
+    total_reviews, total_ms = conn.execute(f"""
+        SELECT COUNT(*), SUM(r.time)
         FROM revlog r
         JOIN cards c ON r.cid = c.id
         WHERE r.type != 4
@@ -266,8 +267,6 @@ def get_overview_stats(deck_id: int | None = None) -> dict:
         'review_cards': review_cards,
         'total_reviews': total_reviews,
         'total_hours': round((total_ms or 0) / 3_600_000, 1),
-        'days_studied': (datetime.fromtimestamp(last_ts) - datetime.fromtimestamp(first_ts)).days
-                        if first_ts else 0,
     }
 
 
@@ -453,11 +452,18 @@ def data_version() -> list | None:
     return [inode, day.isoformat()]
 
 
-def get_current_streak(deck_id: int | None = None) -> int:
+def _anki_today():
+    """Anki's current day: reviews before the rollover hour belong to the previous day."""
+    return (datetime.now() - timedelta(hours=get_rollover_hour())).date()
+
+
+@per_db
+def get_study_stats(deck_id: int | None = None) -> dict:
     """
-    Consecutive study days ending today (or yesterday, if today has no
-    reviews yet). Days follow Anki's rollover hour, so a late-night session
-    before the rollover counts toward the previous calendar day.
+    Days with reviews (by Anki's day, so a late-night session before the
+    rollover counts toward the previous day): all time, in the last 30 days
+    (today included), and the current streak, which ends today or, if
+    today has no reviews yet, yesterday.
     """
     rollover = get_rollover_hour()
     conn = connect_db()
@@ -468,20 +474,22 @@ def get_current_streak(deck_id: int | None = None) -> int:
             JOIN cards c ON r.cid = c.id
             WHERE r.id > 0
               AND r.type != 4
-              AND c.queue != -1
               {build_deck_filter(deck_id)}
         """)
     }
     conn.close()
 
-    day = (datetime.now() - timedelta(hours=rollover)).date()
-    if day not in study_dates:
-        day -= timedelta(days=1)
+    today = _anki_today()
+    day = today if today in study_dates else today - timedelta(days=1)
     streak = 0
     while day in study_dates:
         streak += 1
         day -= timedelta(days=1)
-    return streak
+    return {
+        'days_studied': len(study_dates),
+        'last_30': sum(1 for d in study_dates if (today - d).days < 30),
+        'streak': streak,
+    }
 
 
 def _future_due(deck_id: int | None) -> dict[int, int]:
@@ -492,21 +500,12 @@ def _future_due(deck_id: int | None) -> dict[int, int]:
 
 @per_db
 def get_workload_summary(deck_id: int | None = None) -> dict:
-    """Cards due in the next 7 days (today included) and overdue cards."""
+    """Cards overdue, due today, and due in the next 7 days (today included)."""
     due = _future_due(deck_id)
     return {
+        'due_today': due.get(0, 0),
         'due_this_week': sum(n for day, n in due.items() if 0 <= day < 7),
         'overdue_cards': sum(n for day, n in due.items() if day < 0),
-    }
-
-
-@per_db
-def get_session_summary_stats(deck_id: int | None = None) -> dict:
-    """Streak and average recall rate for the stat strip."""
-    session_df = get_session_data(deck_id=deck_id)
-    return {
-        'avg_success_rate': 0 if session_df.empty else round(float(session_df['success_rate'].mean()), 1),
-        'current_streak': get_current_streak(deck_id=deck_id),
     }
 
 
@@ -519,7 +518,7 @@ def get_future_load_forecast(days_ahead: int = 60, deck_id: int | None = None) -
     Returns DataFrame with columns: date, due_count, ma7 (7-day moving average)
     """
     due = _future_due(deck_id)
-    today = (datetime.now() - timedelta(hours=get_rollover_hour())).date()
+    today = _anki_today()
     out = pd.DataFrame({
         'date': [today + timedelta(days=d) for d in range(days_ahead)],
         'due_count': [due.get(d, 0) for d in range(days_ahead)],

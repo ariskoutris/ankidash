@@ -60,7 +60,7 @@ def _warm_up():
             deck = 'all'
         callbacks.update_overview_container(0, '/', deck)
         callbacks.update_session_charts(time_range, xaxis_mode, 0, deck)
-        callbacks._card_charts(deck, time_range, xaxis_mode)
+        callbacks._card_charts(deck, time_range)
     except Exception as e:
         print(f"  Cache warm-up skipped: {e}")
 

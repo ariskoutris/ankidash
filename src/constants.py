@@ -164,12 +164,6 @@ INDEX_STRING = '''
                 margin-bottom: 8px;
                 flex-wrap: wrap;
             }
-            .stat-strip__separator {
-                width: 1px;
-                height: 28px;
-                background: #2a2d3a;
-                margin: 0 4px;
-            }
             .stat-item {
                 display: flex;
                 flex-direction: column;
@@ -182,19 +176,23 @@ INDEX_STRING = '''
                 font-weight: 700;
                 line-height: 1.2;
             }
+            .stat-item__sub {
+                font-size: 11px;
+                color: #8b8fa3;
+                line-height: 1.3;
+                white-space: nowrap;
+            }
+            .stat-item__delta {
+                font-size: 11px;
+                font-weight: 600;
+                margin-left: 4px;
+            }
             .stat-item__label {
                 font-size: 10px;
                 color: #5a5e72;
                 text-transform: uppercase;
                 letter-spacing: 0.5px;
                 line-height: 1.3;
-            }
-            .stat-item--secondary .stat-item__value {
-                font-size: 14px;
-                font-weight: 600;
-            }
-            .stat-item--secondary .stat-item__label {
-                font-size: 9px;
             }
 
             /* Chart grid */
@@ -266,6 +264,15 @@ INDEX_STRING = '''
                 .grid-panel { grid-column: auto !important; }
                 .grid-panel__resize { display: none; }
             }
+
+            /* More charts */
+            .extras-section { margin-top: 20px; }
+            .extras-toggle {
+                display: block; width: 100%; padding: 8px; margin-bottom: 8px;
+                background: #111217; border: 1px solid #2a2d3a; border-radius: 4px;
+                color: #8b8fa3; font: inherit; font-size: 13px; cursor: pointer;
+            }
+            .extras-toggle:hover { color: #e0e0e0; border-color: #3a3e50; }
 
             /* Forecast simulator */
             .sim-section { margin-top: 20px; }
@@ -420,24 +427,13 @@ INDEX_STRING = '''
         (function () {
             var HINTS = {
                 'chart-daily-reviews': {
-                    title: 'Number of cards reviewed each day.',
+                    title: 'Cards reviewed each study day, with the scheduled review rate: the reviews per day your current intervals call for. Reviewing less than it builds a backlog.',
                     x: 'Calendar date (or session index in sessions mode).',
-                    y: 'Reviews done that day.'
+                    y: 'Reviews per day.'
                 },
-                'chart-hourly': {
-                    title: 'Review activity and accuracy broken down by hour of day.',
-                    x: 'Reviews done in that hour.',
-                    y: 'Hour of day (0 to 23).'
-                },
-                'chart-recall-rate': {
-                    title: 'Share of reviews answered correctly over time.',
-                    x: 'Calendar date (or session index in sessions mode).',
+                'chart-retention': {
+                    title: 'Share of reviews recalled each month vs what FSRS predicted. Reviews within a day of the previous one (learning steps) are left out.',
                     y: 'Percent of reviews rated Hard, Good or Easy.'
-                },
-                'chart-review-speed': {
-                    title: 'Average seconds spent per card over time.',
-                    x: 'Calendar date (or session index in sessions mode).',
-                    y: 'Seconds spent per card.'
                 },
                 'chart-known-words': {
                     title: 'Estimated cards known over time, summing the retrievability of every seen card.',
@@ -462,15 +458,30 @@ INDEX_STRING = '''
                     x: 'Days until recall falls to 90%.',
                     y: 'Number of cards.'
                 },
-                'chart-difficulty-dist': {
-                    title: 'Distribution of FSRS difficulty across your cards.',
-                    x: 'FSRS difficulty (0 easy to 10 hard).',
-                    y: 'Number of cards.'
-                },
                 'chart-retention-workload': {
                     title: 'Anki’s workload estimate for each desired-retention target, relative to your current setting.',
                     x: 'Desired retention setting.',
                     y: 'Review time relative to the current setting, including relearning after lapses.'
+                },
+                'chart-hourly': {
+                    title: 'Review activity and accuracy broken down by hour of day.',
+                    x: 'Reviews done in that hour.',
+                    y: 'Hour of day (0 to 23).'
+                },
+                'chart-recall-rate': {
+                    title: 'Share of reviews answered correctly over time.',
+                    x: 'Calendar date (or session index in sessions mode).',
+                    y: 'Percent of reviews rated Hard, Good or Easy.'
+                },
+                'chart-review-speed': {
+                    title: 'Average seconds spent per card over time.',
+                    x: 'Calendar date (or session index in sessions mode).',
+                    y: 'Seconds spent per card.'
+                },
+                'chart-difficulty-dist': {
+                    title: 'Distribution of FSRS difficulty across your cards.',
+                    x: 'FSRS difficulty (0 easy to 10 hard).',
+                    y: 'Number of cards.'
                 },
                 'chart-load-intro': {
                     title: 'Estimated scheduled review rate contributed by cards, grouped by when they were introduced.',

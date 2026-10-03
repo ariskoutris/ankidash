@@ -4,8 +4,8 @@ FSRS analytics on top of Anki's own backend (the `anki` package).
 Per-review memory states, deck presets, the forward simulator and the
 retention/workload estimate all come from Anki itself, so they match what
 Anki schedules with. This module derives the dashboard's analytics from them:
-known-words series, calibration, fatigue. Results are cached per database
-version (see data_loader.per_db).
+known-words series, calibration, retention over time, fatigue. Results are
+cached per database version (see data_loader.per_db).
 """
 
 from datetime import datetime
@@ -436,3 +436,35 @@ def get_calibration_summary(deck_id: int | None = None) -> dict:
     }
 
 
+@per_db
+def get_retention_timeseries(deck_id: int | None = None, min_n: int = 20) -> pd.DataFrame:
+    """
+    Monthly observed recall vs FSRS-predicted recall, on the same reviews as
+    the calibration chart (reviews at least a day after the previous one).
+    Months with fewer than min_n reviews are dropped.
+
+    Returns DataFrame: date (month start), observed, predicted, n, ci_low, ci_high
+    (proportions 0-1)
+    """
+    cols = ['date', 'observed', 'predicted', 'n', 'ci_low', 'ci_high']
+    df = replay_reviews(deck_id)
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+
+    sample = df.loc[df['predicted_r'].notna() & (df['elapsed_days'] >= 1.0)]
+    month = pd.to_datetime(sample['ts'], unit='s').dt.to_period('M').dt.start_time
+    grouped = pd.DataFrame({
+        'date': month, 'recalled': (sample['rating'] >= 2).astype(float),
+        'predicted_r': sample['predicted_r'],
+    }).groupby('date').agg(
+        successes=('recalled', 'sum'), n=('recalled', 'size'),
+        predicted=('predicted_r', 'mean'),
+    ).reset_index()
+    grouped = grouped[grouped['n'] >= min_n]
+    if grouped.empty:
+        return pd.DataFrame(columns=cols)
+
+    grouped['observed'] = grouped['successes'] / grouped['n']
+    grouped['ci_low'], grouped['ci_high'] = _wilson_interval(
+        grouped['successes'].to_numpy(), grouped['n'].to_numpy())
+    return grouped[cols].reset_index(drop=True)

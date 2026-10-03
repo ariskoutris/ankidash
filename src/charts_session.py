@@ -130,14 +130,6 @@ def _session_scatter_chart(df, y_col, color, title, y_title, hover_value,
     return fig
 
 
-def create_daily_reviews_chart(df, use_sessions=False):
-    """Reviews per day."""
-    fig = _session_scatter_chart(df, 'daily_reviews', COLORS['primary'], 'Daily Reviews',
-                                 'Reviews', 'Reviews: %{y}', use_sessions)
-    fig.update_layout(hovermode='x unified')
-    return fig
-
-
 def create_hourly_chart(df):
     """Create hour of day performance chart as horizontal bars colored by success rate."""
     if df.empty:
@@ -194,6 +186,59 @@ def create_efficiency_chart(df, use_sessions=False):
         df = df.assign(sec_per_card=60.0 / df['cards_per_minute'].where(df['cards_per_minute'] > 0))
     return _session_scatter_chart(df, 'sec_per_card', COLORS['secondary'], 'Review Speed',
                                   'Sec/card', 'Speed: %{y:.1f} sec/card', use_sessions)
+
+
+def create_daily_reviews_chart(df, load_df=None, use_sessions=False):
+    """
+    Reviews per study day (dots + rolling trend with 95% CI), with the
+    scheduled review rate (Σ 1/interval, from get_load_timeseries) as a line.
+    The x-axis is the date, or a sequential session number with year dividers.
+    """
+    if df.empty:
+        return go.Figure()
+
+    d = df.sort_values('date').reset_index(drop=True)
+    load = (load_df.set_index('date')['load'] if load_df is not None and not load_df.empty
+            else pd.Series(dtype=float))
+    if use_sessions:
+        x_values, x_range = d.index, [-0.5, len(d) - 0.5]
+        custom_data, x_title = d['date'], 'Session Number'
+        load_x, load_y = d.index, load.reindex(d['date']).to_numpy()
+        when = '%{customdata[1]}<br>'
+    else:
+        x_values, x_range = d['date'], [d['date'].min(), d['date'].max()]
+        custom_data, x_title = None, None
+        load = load[load.index >= d['date'].min()]
+        load_x, load_y = load.index, load.to_numpy()
+        when = ''
+
+    color = COLORS['primary']
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=x_values, y=d['daily_reviews'], mode='markers', name='Reviews',
+        marker=dict(size=6, color=color, opacity=0.5, line=dict(width=1, color='#111217')),
+        customdata=np.column_stack([d['minutes'], d['date'].dt.strftime('%b %d, %Y')]),
+        hovertemplate=when + 'Reviews: %{y} (%{customdata[0]:.0f} min)<extra></extra>',
+    ))
+    y_range = _add_trend_with_ci(
+        fig, x_values, d['daily_reviews'].values, color, custom_data, 'Trend', y_min=0)
+    if len(load_y):
+        fig.add_trace(go.Scatter(
+            x=load_x, y=load_y, mode='lines', name='Scheduled',
+            line=dict(color=COLORS['warning'], width=1.5),
+            hovertemplate='Scheduled: %{y:.0f}/day<extra></extra>',
+        ))
+        if y_range is not None:
+            y_range[1] = max(y_range[1], np.nanmax(load_y) * 1.03)
+
+    fig.update_layout(title='Daily Reviews', xaxis_title=x_title, yaxis_title='Reviews',
+                      hovermode='x unified', **DARK_CHART_LAYOUT)
+    fig.update_xaxes(range=x_range, **DARK_CHART_AXIS)
+    fig.update_yaxes(range=y_range, **DARK_CHART_AXIS)
+
+    if use_sessions:
+        add_session_time_markers(fig, get_time_period_markers(d))
+    return fig
 
 
 def create_future_load_chart(df, days_ahead=60):

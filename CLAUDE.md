@@ -17,8 +17,8 @@ src/
   assets/grid.js            – Chart grid move/resize (plain CSS grid, order + widths in localStorage); shows/handles the #grid-reset button
   assets/plotly-cartesian.min.js – plotly.js cartesian build, served instead of Dash's full bundle (app.py drops it from `dcc._js_dist`); must match `plotly.offline.get_plotlyjs_version()`, so replace it when upgrading plotly
   callbacks.py              – All @callback functions + parse_time_range
-  charts_session.py         – 5 session chart functions + session-mode helpers
-  charts_card.py            – 9 card/analytics chart functions (pure: DataFrame → Figure)
+  charts_session.py         – Daily reviews + upcoming reviews charts, session-mode helpers
+  charts_card.py            – Card/analytics chart functions (pure: DataFrame → Figure)
   upload_handler.py         – .apkg file upload processing
   anki_sync.py              – AnkiWeb login + full download → data/anki.db via the `anki` package (skipped when `sync_status` on the current anki.db reports no changes; a lock keeps the background and button syncs apart); sync key in data/ankiweb.json, last successful sync in data/last_sync.json (`get_last_sync_time()`)
   data_loader.py            – All SQL queries, FSRS calculations, DataFrame construction, summary stats
@@ -75,24 +75,24 @@ Simple path helpers. Key exports:
 
 Data layer. Plain SQL goes through `connect_db()` (sqlite3); anything Anki computes (FSRS retrievability, future-due counts, rollover, deck names) goes through `open_collection()`, which opens data/anki.db as an Anki `Collection` under a lock (the backend raises DBError on concurrent opens; Dash runs callbacks in parallel). `deck_search(deck_id)` is the Anki-search twin of `build_deck_filter`. Every function a callback calls is wrapped in `@per_db`: an `lru_cache` keyed on (anki.db inode, current hour). Sync and upload `os.replace` the file, so the inode changes; mtime can't be used because Anki writes to the file itself on first use after a download. Cached DataFrames are shared, so never mutate them in place.
 
-**Session-level queries** (all accept `review_days`):
-- `get_session_data()` – per-day session stats (cards, success rate, timing)
-- `get_hourly_stats()` – aggregated by hour-of-day
-- `get_daily_reviews()` – daily review counts
+**Session-level queries:**
+- `get_daily_reviews(review_days)` – reviews, successes and minutes per day
+- `get_session_data(review_days)` / `get_hourly_stats(review_days)` – per-day success rate + speed, per-hour stats (More charts)
+- `get_load_timeseries()` – Σ(1/interval) per day, reconstructed from the revlog (Daily Reviews' "Scheduled" line)
 
 **Card-level queries:**
 - `get_card_data()` – learning/review cards: stability, difficulty, retrievability via Anki's SQL functions (`extract_fsrs_variable`, `extract_fsrs_retrievability`; values rounded back from float32)
 
 **Summaries:**
-- `get_overview_stats()` – review cards, review count, total hours, days studied
+- `get_overview_stats()` – review cards, review count, total hours
 - `calculate_daily_load()` – Σ(1/stored interval) for review cards; an estimated scheduled review rate
+- `get_card_load()` → `get_load_by_introduction()` / `get_lapse_load()` – that rate per card, by introduction month / lapse count (More charts)
 - `get_future_load_forecast(days_ahead)` – due counts per day from Anki's `graphs().future_due` (day 0 = Anki's today)
 
-**Section summary functions:**
-- `get_current_streak()` – consecutive study days (Anki rollover hour)
-- `get_session_summary_stats()` – current streak + avg recall rate (stat strip)
-- `get_workload_summary()` – due this week (today included), overdue cards, both from `future_due`
+- `get_study_stats()` – days with reviews (by Anki's day): all time, last 30 days, current streak
+- `get_workload_summary()` – overdue, due today, due this week (today included), all from `future_due`
 - `data_version()` – [anki.db inode, Anki's current day]; the page polls it to know when to refresh
+
 **Key SQL conventions:**
 - `r.type != 4` excludes manual reschedules
 - `c.queue != -1` excludes suspended cards
@@ -123,8 +123,10 @@ plain sqlite3 reads keep working alongside it.
   relearning, shown relative to the current setting (1×)
 - `get_true_retention` – Anki's true retention (Stats screen) for week/month/year via `graphs()`;
   30-day value in the stat strip, week/month/year in its tooltip
+- `get_retention_timeseries` – monthly observed vs predicted recall on the
+  calibration sample, Wilson CIs (Retention chart)
 - `get_fatigue_curve` – accuracy/answer-time vs within-session position
-  (sessions split on >30 min gaps)
+  (sessions split on >30 min gaps; More charts)
 - `simulate_future` – Anki's FSRS simulator (`simulate_fsrs_review`),
   seeded with the deck's current cards and preset; returns per-day memorized
   (Σ retrievability) and reviews. Powers the Forecast Simulator section
@@ -143,24 +145,23 @@ Shared styling constants used across all dashboard modules:
 ### layout.py
 
 Layout builders:
-- `create_stat_card(value, label, color)` – reusable stat card component
-- `create_section_container(title, description, content_id, summary_id)` – section wrapper with header and optional summary area
-- `create_session_tab()` – session tab layout with 3 sections (volume, effectiveness, workload)
-- `create_cards_tab()` – card tab layout with 3 sections (knowledge, maturity, problems)
+- `create_stat_item(value, label, sub, color, title)` – one stat in the stat strip; `sub` is a visible detail line, `title` a definition tooltip
+- `DEFAULT_GRID` – the chart grid's charts, order and default widths
+- `EXTRA_CHARTS` / `create_extra_charts_section()` – "More charts": a collapsed, fixed (not movable) grid below the simulator
 - `_segmented(id, options)` – top-bar toggle (Range, X-axis): `dcc.RadioItems` styled by the `.segmented` CSS class, value remembered via Dash `persistence`; the deck dropdown starts from `data/last_view.json`
 - `_grid_panel(id, width)` – grid chart panel; charts the Range filter doesn't apply to (`_RANGE_EXEMPT`) get a corner tag ("Now", "All time", "Next 365d")
 - `create_main_layout()` – assembles the full page layout (top bar includes the `last-sync-indicator` span next to Sync/Upload, plus the hidden `ankiweb-login` panel; `data-poll` interval + `data-version` store; `grid-reset` button under the grid)
 
 ### charts_session.py
 
-Session chart builders (5 functions + helpers):
-- Helpers: `get_time_period_markers()`, `add_session_time_markers()`, `_session_scatter_chart()` (shared by daily reviews / recall rate / review speed)
-- Charts: `create_daily_reviews_chart`, `create_hourly_chart`, `create_success_rate_chart`, `create_efficiency_chart`, `create_future_load_chart`
+- Helpers: `get_time_period_markers()`, `add_session_time_markers()`, `_add_trend_with_ci()`
+- Charts: `create_daily_reviews_chart` (dots + rolling trend + scheduled-rate line), `create_future_load_chart`; More charts: `create_hourly_chart`, `create_success_rate_chart`, `create_efficiency_chart` (both via `_session_scatter_chart`)
 
 ### charts_card.py
 
-Card chart builders (4 pure functions – DataFrame in, Figure out):
-- `create_memory_state_chart`, `create_retrievability_distribution_chart`, `create_stability_distribution_chart`, `create_difficulty_distribution_chart`
+Pure functions – DataFrame in, Figure out:
+- `create_known_words_chart`, `create_retention_chart`, `create_calibration_chart`, `create_retention_workload_chart`, `create_retrievability_distribution_chart`, `create_stability_distribution_chart`, `create_sim_memorized_chart`, `create_sim_reviews_chart`
+- More charts: `create_load_timeseries_chart`, `create_load_by_introduction_chart`, `create_lapse_load_chart`, `create_fatigue_chart`, `create_difficulty_distribution_chart`
 
 ### callbacks.py
 
@@ -168,7 +169,7 @@ All `@callback` functions + `parse_time_range` utility. The chart callbacks' fig
 
 | Callback | Trigger | Output |
 |----------|---------|--------|
-| `update_overview_container` | `backup-refresh-token` / `url` | Overview stat cards |
+| `update_overview_container` | `backup-refresh-token` / `url` / deck | Stat strip (6 stats, each with a detail line) |
 | `handle_backup_upload` | upload button | Processes .apkg uploads → data/anki.db |
 | `handle_anki_sync` | sync button | Syncs from AnkiWeb → data/anki.db (button disabled and pulsing via `running`, same label so the top bar doesn't shift); toggles the login panel when not logged in |
 | `handle_ankiweb_login` | login button / Enter in password | Stores AnkiWeb sync key, then syncs |
@@ -178,8 +179,10 @@ All `@callback` functions + `parse_time_range` utility. The chart callbacks' fig
 | `record_data_version` | `backup-refresh-token` | `data-version` store: the data the page shows |
 | `refresh_on_new_data` | `data-poll` (60s) | Bumps `backup-refresh-token` when `data_version()` changed (background sync, Anki day rollover) |
 | `update_deck_options` | `backup-refresh-token` | Re-reads the deck dropdown's options |
-| `update_session_charts` | time-range / xaxis-mode / refresh-token | Rebuilds all 3 session sections (summaries + charts) |
-| `update_card_charts` | retrievability / difficulty / refresh-token | Rebuilds all 3 card sections (summaries + charts) |
+| `update_session_charts` | time-range / xaxis-mode / refresh-token / deck | Daily Reviews, Upcoming Reviews |
+| `update_card_charts` | time-range / refresh-token / deck | Known Cards, Retention, Calibration, the two histograms, Retention ⇄ Workload |
+| `toggle_extra_charts` | `extras-toggle` | Shows/hides More charts |
+| `update_extra_charts` | `extras-toggle` / time-range / xaxis-mode / refresh-token / deck | The 8 More charts figures; `PreventUpdate` while closed, so nothing is computed until opened (cached `_extra_charts`) |
 
 ### app.py
 
@@ -192,24 +195,16 @@ Slim orchestrator:
 
 **Critical ordering:** app creation → layout → callback import → warm-up → background sync (callbacks reference component IDs created in layout). The page shows the data already on disk while the sync runs.
 
-**Tab 1 – Study Sessions** (3 sections):
+**Page layout** (top to bottom):
 
-| Section | Summary Stats | Charts |
-|---------|---------------|--------|
-| Study Volume & Consistency | Avg daily reviews, current streak, best study hour | Daily reviews (area + 7-day MA), hourly performance (bar + success line) |
-| Learning Effectiveness | Avg success rate, trend (↑↓→), avg session size | Recall rate over time, review speed, memory decay curve |
-| Workload Forecast | Due this week, overdue cards, peak day | Future load forecast (bar + MA) |
+| Part | Contents |
+|------|----------|
+| Stat strip | Known cards (+30-day change), due today (incl. overdue), true retention 30d, days studied of the last 30, scheduled reviews/day, total reviews |
+| Chart grid (`DEFAULT_GRID`) | Known Cards · Retrievability dist. / Daily Reviews · Stability dist. / Retention · FSRS Calibration / Upcoming Reviews · Retention ⇄ Workload |
+| Forecast Simulator | Controls + projected memorized / reviews per day |
+| More charts (collapsed) | Recall Rate · Hourly / Review Speed · Session Fatigue / Load Trend · Lapse Load / Load by Introduction · Difficulty |
 
-**Tab 2 – Card Knowledge** (3 sections):
-
-| Section | Summary Stats | Charts |
-|---------|---------------|--------|
-| Current Knowledge State | Health score, cards needing attention, median retrievability | Memory state pie, retrievability histogram |
-| Collection Maturity | Avg stability, % mature cards, cards shown | Stability histogram, difficulty histogram, memory growth curve |
-| Problem Areas | Leech count, total lapses, avg difficulty | Lapses bar chart, leech scatter (time wasted vs lapses) |
-
-**Session mode:**
-Charts support a date/session x-axis toggle. In session mode, sequential indices replace dates and year-boundary markers are drawn as vertical lines.
+**Session mode:** the X-axis toggle switches Daily Reviews (and Recall Rate, Review Speed, Load Trend, Load by Introduction) to sequential study-day indices, with year-boundary markers drawn as vertical lines.
 
 ## Conventions
 
