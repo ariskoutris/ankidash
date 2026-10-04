@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from .constants import COLORS, DARK_CHART_LAYOUT, DARK_CHART_AXIS
+from .fsrs_engine import _wilson_interval
 
 
 def get_time_period_markers(df, date_col='date'):
@@ -131,45 +132,51 @@ def _session_scatter_chart(df, y_col, color, title, y_title, hover_value,
 
 
 def create_hourly_chart(df):
-    """Create hour of day performance chart as horizontal bars colored by success rate."""
+    """
+    Success rate by hour of day with a Wilson 95% CI band, and review counts
+    as bars on a secondary axis; styled like the session fatigue chart.
+    """
     if df.empty:
         return go.Figure()
 
     df = df.sort_values('hour')
-    hour_labels = [f'{h}:00' for h in df['hour']]
+    n = df['review_count'].to_numpy(dtype=float)
+    ci_low, ci_high = _wilson_interval(df['success_rate'].to_numpy() / 100 * n, n)
 
     fig = go.Figure()
-
     fig.add_trace(go.Bar(
-        y=hour_labels,
-        x=df['review_count'],
-        orientation='h',
-        marker=dict(
-            color=df['success_rate'],
-            # Single-hue sequential: success rate is a magnitude, not a status
-            colorscale=[[0, '#16302b'], [1, COLORS['success']]],
-            cmin=df['success_rate'].min() - 5,
-            cmax=min(df['success_rate'].max() + 5, 100),
-            colorbar=dict(
-                title=dict(text='Success %', font=dict(color='#8b8fa3', size=10)),
-                tickfont=dict(color='#5a5e72', size=9),
-                len=0.8,
-            ),
-        ),
-        hovertemplate='%{y}<br>Reviews: %{x:,}<br>Success: %{customdata:.1f}%<extra></extra>',
-        customdata=df['success_rate'],
+        x=df['hour'], y=df['review_count'], name='Reviews', yaxis='y2',
+        marker=dict(color='rgba(139, 143, 163, 0.18)', cornerradius=2),
+        hovertemplate='Reviews: %{y:,}<extra></extra>',
+    ))
+    fig.add_trace(go.Scatter(
+        x=pd.concat([df['hour'], df['hour'][::-1]]),
+        y=np.concatenate([ci_high, ci_low[::-1]]) * 100,
+        fill='toself', fillcolor='rgba(41, 182, 246, 0.12)',
+        line=dict(width=0), hoverinfo='skip', showlegend=False,
+    ))
+    fig.add_trace(go.Scatter(
+        x=df['hour'], y=df['success_rate'], mode='lines+markers', name='Success rate',
+        line=dict(color=COLORS['info'], width=2), marker=dict(size=6),
+        hovertemplate='%{x}:00<br>Success rate: %{y:.1f}%<extra></extra>',
     ))
 
     fig.update_layout(
         title='Hourly Performance',
-        xaxis_title='Reviews',
-        hovermode='y unified',
-        yaxis=dict(type='category', autorange='reversed'),
+        xaxis_title='Hour of day',
+        yaxis_title='Success Rate (%)',
+        yaxis2=dict(
+            title=dict(text='Reviews', font=dict(color='#8b8fa3', size=11)),
+            overlaying='y', side='right',
+            showgrid=False, zeroline=False, rangemode='tozero',
+            tickfont=dict(color='#5a5e72', size=10),
+        ),
+        hovermode='x unified',
         **DARK_CHART_LAYOUT,
     )
-    fig.update_xaxes(**DARK_CHART_AXIS)
+    fig.update_xaxes(range=[-0.5, 23.5], tickvals=list(range(0, 24, 3)),
+                     ticksuffix=':00', **DARK_CHART_AXIS)
     fig.update_yaxes(**DARK_CHART_AXIS)
-
     return fig
 
 

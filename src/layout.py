@@ -18,21 +18,24 @@ DARK_BG = {'backgroundColor': '#111217'}
 # default width in columns). Order and widths are adjusted in the browser by
 # src/assets/grid.js and kept in localStorage.
 DEFAULT_GRID = [
-    ('chart-known-words', 2), ('chart-retrievability-dist', 1),
-    ('chart-daily-reviews', 2), ('chart-stability-dist', 1),
+    ('chart-known-words', 2), ('chart-card-dist', 1),
+    ('chart-daily-reviews', 2), ('chart-patterns', 1),
     ('chart-retention', 2), ('chart-calibration', 1),
-    ('chart-future-load', 2), ('chart-retention-workload', 1),
+    ('chart-future-load', 3),
+    ('chart-load', 2), ('chart-retention-workload', 1),
 ]
 
 # Panels with alternate views, picked with tabs in the panel's corner; the
-# first is the default. Only the selected view is computed.
+# first is the default. A panel's views share their presentation (the same
+# axes, or the same quantity another way). Only the selected view is computed.
 PANEL_VIEWS = {
-    'chart-daily-reviews': [('Daily', 'daily-reviews'), ('Speed', 'review-speed'),
-                            ('By hour', 'hourly'), ('Fatigue', 'fatigue')],
+    'chart-card-dist': [('Retrievability', 'retrievability'), ('Stability', 'stability'),
+                        ('Difficulty', 'difficulty')],
+    'chart-daily-reviews': [('Reviews', 'daily-reviews'), ('Speed', 'review-speed')],
+    'chart-patterns': [('By hour', 'hourly'), ('By position', 'fatigue')],
     'chart-retention': [('Monthly', 'retention'), ('Daily', 'recall-rate')],
-    'chart-stability-dist': [('Stability', 'stability'), ('Difficulty', 'difficulty')],
-    'chart-future-load': [('Upcoming', 'upcoming'), ('Load', 'load-trend'),
-                          ('By intro', 'load-intro'), ('By lapses', 'lapse-load')],
+    'chart-load': [('Over time', 'load-trend'), ('By intro', 'load-intro'),
+                   ('By lapses', 'lapse-load')],
 }
 
 
@@ -47,33 +50,15 @@ def _segmented(component_id, options, value=None, small=False):
     )
 
 
-# Charts (by panel id, or by view for panels with views) the Range filter
-# doesn't apply to, with the period they show instead
-RANGE_EXEMPT = {
-    'upcoming': 'Next 365d',
-    'chart-retrievability-dist': 'Now',
-    'stability': 'Now',
-    'difficulty': 'Now',
-    'lapse-load': 'Now',
-    'chart-retention-workload': 'Now',
-    'chart-calibration': 'All time',
-    'fatigue': 'All time',
-}
-
-
 def _grid_panel(chart_id, width):
     """
     One chart in the grid, with a move grip and a right-edge resize handle,
-    plus view tabs for panels in PANEL_VIEWS. The Range tag is updated with
-    the view (see the view callbacks).
+    plus view tabs for panels in PANEL_VIEWS.
     """
     views = PANEL_VIEWS.get(chart_id)
     return html.Div([
         html.Div([
             views and _segmented(f'{chart_id}-view', views, small=True),
-            html.Span(RANGE_EXEMPT.get(views[0][1] if views else chart_id),
-                      id=f'{chart_id}-tag', className='grid-panel__tag',
-                      title='The Range filter doesn’t apply to this chart'),
             html.Span('⠿', className='grid-panel__grip', title='Drag to move'),
         ], className='grid-panel__corner'),
         dcc.Graph(id=chart_id, config={'displayModeBar': False}, responsive=True,

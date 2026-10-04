@@ -569,7 +569,7 @@ def create_retrievability_distribution_chart(df):
 
     fig = _histogram_bar_figure(
         df['retrievability'], np.arange(0, 100.01, 4.0), COLORS['primary'],
-        'Retrievability Distribution', 'Retrievability (%)',
+        'Retrievability', 'Retrievability (%)',
         '%{customdata[0]:.0f}–%{customdata[1]:.0f}%: %{y} cards')
     _add_median_line(fig, df['retrievability'], '{:.0f}%')
     return fig
@@ -586,7 +586,7 @@ def create_stability_distribution_chart(df):
 
     fig = _histogram_bar_figure(
         log_vals, edges, COLORS['success'],
-        'Stability Distribution', 'Stability (days)',
+        'Stability', 'Stability (days)',
         '%{customdata[2]:.0f}–%{customdata[3]:.0f}d: %{y} cards')
     # Hover needs day-denominated bin bounds alongside the log-space ones
     fig.data[0].customdata = np.column_stack([
@@ -615,7 +615,7 @@ def create_difficulty_distribution_chart(df):
 
     fig = _histogram_bar_figure(
         df['difficulty'], np.linspace(0, 10, 26), COLORS['info'],
-        'Difficulty Distribution', 'Difficulty',
+        'Difficulty', 'Difficulty',
         '%{customdata[0]:.1f}–%{customdata[1]:.1f}: %{y} cards')
     _add_median_line(fig, df['difficulty'], '{:.1f}')
     return fig

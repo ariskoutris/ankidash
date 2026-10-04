@@ -17,7 +17,7 @@ from .upload_handler import process_apkg_upload
 from anki.errors import SyncError
 
 from .anki_sync import sync_from_ankiweb, login, is_logged_in, get_last_sync_time
-from .layout import create_stat_item, PANEL_VIEWS, RANGE_EXEMPT
+from .layout import create_stat_item, PANEL_VIEWS
 from .charts_session import (
     create_daily_reviews_chart,
     create_future_load_chart,
@@ -464,7 +464,7 @@ def run_forecast_simulation(_n, days, retention, new_per_day, max_reviews, deck_
 # ---------------------------------------------------------------------------
 
 # view -> (title, figure builder, message when there's nothing to plot; None =
-# the Range filter's or, for range-exempt views, "Not enough reviews yet").
+# the Range filter's).
 # Builders take (deck_id, review_days, cutoff, use_sessions).
 _VIEWS = {
     'daily-reviews': ('Daily Reviews', lambda d, days, cut, ses: create_daily_reviews_chart(
@@ -475,19 +475,20 @@ _VIEWS = {
     'hourly': ('Hourly Performance', lambda d, days, cut, ses: create_hourly_chart(
         get_hourly_stats(days, deck_id=d)), None),
     'fatigue': ('Session Fatigue', lambda d, days, cut, ses: create_fatigue_chart(
-        get_fatigue_curve(deck_id=d)), None),
+        get_fatigue_curve(deck_id=d)), 'Not enough reviews yet'),
     'retention': ('Retention', lambda d, days, cut, ses: create_retention_chart(
         since(get_retention_timeseries(deck_id=d), cut)), None),
     'recall-rate': ('Recall Rate', lambda d, days, cut, ses: create_success_rate_chart(
         get_session_data(days, deck_id=d), use_sessions=ses), None),
-    'stability': ('Stability Distribution', lambda d, days, cut, ses: create_stability_distribution_chart(
+    'retrievability': ('Retrievability', lambda d, days, cut, ses: (
+        create_retrievability_distribution_chart(get_card_data(deck_id=d))),
+        'No review cards in this deck yet'),
+    'stability': ('Stability', lambda d, days, cut, ses: create_stability_distribution_chart(
         get_card_data(deck_id=d)), 'No review cards in this deck yet'),
-    'difficulty': ('Difficulty Distribution', lambda d, days, cut, ses: (
+    'difficulty': ('Difficulty', lambda d, days, cut, ses: (
         None if get_card_data(deck_id=d).empty
         else create_difficulty_distribution_chart(get_card_data(deck_id=d))),
         'No review cards in this deck yet'),
-    'upcoming': ('Upcoming Reviews', lambda d, days, cut, ses: create_future_load_chart(
-        get_future_load_forecast(365, deck_id=d), days_ahead=365), 'Nothing due in the next year'),
     'load-trend': ('Load Trend', lambda d, days, cut, ses: create_load_timeseries_chart(
         since(get_load_timeseries(deck_id=d), cut),
         use_sessions=ses, session_dates=get_session_dates(deck_id=d)), None),
@@ -510,19 +511,17 @@ def _view_figure(view, deck_value, time_range, xaxis_mode):
     review_days = parse_time_range(time_range)
     fig = build(parse_deck(deck_value), review_days, range_cutoff(review_days),
                 xaxis_mode == 'sessions')
-    if message is None:
-        message = 'Not enough reviews yet' if view in RANGE_EXEMPT else _no_reviews(review_days)
-    return _dates_as_ms(*_or_empty((fig, title, message)))[0]
+    return _dates_as_ms(*_or_empty((fig, title, message or _no_reviews(review_days))))[0]
 
 
 def update_panel_view(view, time_range, xaxis_mode, _refresh_token, deck_value):
-    """A panel's selected view, and its Range tag."""
-    return _view_figure(view, deck_value, time_range, xaxis_mode), RANGE_EXEMPT.get(view, '')
+    """A panel's selected view."""
+    return _view_figure(view, deck_value, time_range, xaxis_mode)
 
 
 for _panel in PANEL_VIEWS:
     callback(
-        [Output(_panel, 'figure'), Output(f'{_panel}-tag', 'children')],
+        Output(_panel, 'figure'),
         [Input(f'{_panel}-view', 'value'),
          Input('session-time-range', 'value'),
          Input('xaxis-mode', 'value'),
@@ -539,7 +538,7 @@ for _panel in PANEL_VIEWS:
     [
         Output('chart-known-words', 'figure'),
         Output('chart-calibration', 'figure'),
-        Output('chart-retrievability-dist', 'figure'),
+        Output('chart-future-load', 'figure'),
         Output('chart-retention-workload', 'figure'),
     ],
     [Input('backup-refresh-token', 'data'),
@@ -549,42 +548,30 @@ for _panel in PANEL_VIEWS:
     prevent_initial_call=False
 )
 def update_card_charts(_refresh_token, deck_value, time_range, xaxis_mode):
-    """Update card charts based on filters and date range."""
+    """Update the charts without views based on filters and date range."""
     # Remember the view, so the next startup warms the cache for it (app.py)
     with open(LAST_VIEW_FILE, 'w') as f:
         json.dump([deck_value, time_range, xaxis_mode], f)
     return _card_charts(deck_value, time_range)
 
 
-# The card callback's charts in output order: (title, follows the Range filter)
-_CARD_CHARTS = [
-    ('Known Cards', True), ('FSRS Calibration', False),
-    ('Retrievability Distribution', False), ('Retention ⇄ Workload Tradeoff', False),
-]
-
-
 @per_db
 def _card_charts(deck_value, time_range):
-    """The card chart figures (cached; kept apart from the last-view write)."""
+    """The figures of the charts without views (cached; kept apart from the last-view write)."""
     deck_id = parse_deck(deck_value)
     review_days = parse_time_range(time_range)
-    cards_df = get_card_data(deck_id=deck_id)
+    no_cards = 'No review cards in this deck yet'
 
-    if cards_df.empty:
-        return _or_empty(*((None, title, 'No review cards in this deck yet')
-                           for title, _ in _CARD_CHARTS))
-
-    figs = (
-        create_known_words_chart(since(get_known_words_timeseries(deck_id=deck_id),
-                                       range_cutoff(review_days))),
-        create_calibration_chart(
-            get_calibration_data(deck_id=deck_id),
-            summary=get_calibration_summary(deck_id=deck_id),
-        ),
-        create_retrievability_distribution_chart(cards_df),
-        create_retention_workload_chart(get_retention_workload_curve(deck_id=deck_id)),
-    )
-    no_reviews = _no_reviews(review_days)
-    return _dates_as_ms(*_or_empty(*(
-        (fig, title, no_reviews if ranged else 'Not enough reviews yet')
-        for fig, (title, ranged) in zip(figs, _CARD_CHARTS))))
+    return _dates_as_ms(*_or_empty(
+        (create_known_words_chart(since(get_known_words_timeseries(deck_id=deck_id),
+                                        range_cutoff(review_days))),
+         'Known Cards', _no_reviews(review_days)),
+        (create_calibration_chart(get_calibration_data(deck_id=deck_id),
+                                  summary=get_calibration_summary(deck_id=deck_id)),
+         'FSRS Calibration', 'Not enough reviews yet'),
+        (create_future_load_chart(get_future_load_forecast(365, deck_id=deck_id), days_ahead=365),
+         'Upcoming Reviews', 'Nothing due in the next year'),
+        (None if get_card_data(deck_id=deck_id).empty
+         else create_retention_workload_chart(get_retention_workload_curve(deck_id=deck_id)),
+         'Retention ⇄ Workload Tradeoff', no_cards),
+    ))

@@ -217,11 +217,6 @@ INDEX_STRING = '''
                 position: absolute; top: 3px; right: 18px; z-index: 2;
                 display: flex; align-items: center; gap: 4px;
             }
-            .grid-panel__tag:empty { display: none; }
-            .grid-panel__tag {
-                padding: 1px 6px; border: 1px solid #2a2d3a; border-radius: 3px;
-                font-size: 10px; color: #8b8fa3; cursor: help; user-select: none;
-            }
             .grid-panel__grip {
                 padding: 0 10px; border-radius: 3px;
                 font-size: 12px; color: #5a5e72; cursor: grab;
@@ -432,7 +427,7 @@ INDEX_STRING = '''
                     title: 'Estimated cards known over time, summing the retrievability of every seen card.',
                     y: 'Number of known cards.'
                 },
-                'upcoming': {
+                'chart-future-load': {
                     title: 'Upcoming due cards as a calendar heatmap, with a 7-day average trend.',
                     y: 'Average cards due per day.'
                 },
@@ -441,7 +436,7 @@ INDEX_STRING = '''
                     x: 'FSRS-predicted probability of recall.',
                     y: 'Fraction you actually recalled.'
                 },
-                'chart-retrievability-dist': {
+                'retrievability': {
                     title: 'Distribution of current recall probability across your cards.',
                     x: 'Probability of recalling the card now.',
                     y: 'Number of cards.'
@@ -457,9 +452,9 @@ INDEX_STRING = '''
                     y: 'Review time relative to the current setting, including relearning after lapses.'
                 },
                 'hourly': {
-                    title: 'Review activity and accuracy broken down by hour of day.',
-                    x: 'Reviews done in that hour.',
-                    y: 'Hour of day (0 to 23).'
+                    title: 'Success rate by hour of day, with the number of reviews done in each hour as bars.',
+                    x: 'Hour of day the review was done.',
+                    y: 'Percent of reviews rated Hard, Good or Easy in that hour.'
                 },
                 'recall-rate': {
                     title: 'Share of reviews answered correctly over time.',

@@ -147,9 +147,9 @@ Shared styling constants used across all dashboard modules:
 Layout builders:
 - `create_stat_item(value, label, sub, color, title)` – one stat in the stat strip; `sub` is a visible detail line, `title` a definition tooltip
 - `DEFAULT_GRID` – the chart grid's charts, order and default widths
-- `PANEL_VIEWS` – panels with alternate views (panel id → [(tab label, view)], first = default), picked with small `_segmented` tabs in the panel's corner (`<panel>-view`, remembered via persistence)
+- `PANEL_VIEWS` – panels with alternate views (panel id → [(tab label, view)], first = default; a panel's views share axes or show the same quantity another way), picked with small `_segmented` tabs in the panel's corner (`<panel>-view`, remembered via persistence)
 - `_segmented(id, options)` – top-bar toggle (Range, X-axis): `dcc.RadioItems` styled by the `.segmented` CSS class, value remembered via Dash `persistence`; the deck dropdown starts from `data/last_view.json`
-- `_grid_panel(id, width)` – grid chart panel; charts/views the Range filter doesn't apply to (`RANGE_EXEMPT`, keyed by panel id or view) get a corner tag (`<panel>-tag`, updated with the view) ("Now", "All time", "Next 365d")
+- `_grid_panel(id, width)` – grid chart panel: move grip, resize handle, and view tabs for `PANEL_VIEWS` panels
 - `create_main_layout()` – assembles the full page layout (top bar includes the `last-sync-indicator` span next to Sync/Upload, plus the hidden `ankiweb-login` panel; `data-poll` interval + `data-version` store; `grid-reset` button under the grid)
 
 ### charts_session.py
@@ -179,8 +179,8 @@ All `@callback` functions + `parse_time_range` utility. The chart callbacks' fig
 | `record_data_version` | `backup-refresh-token` | `data-version` store: the data the page shows |
 | `refresh_on_new_data` | `data-poll` (60s) | Bumps `backup-refresh-token` when `data_version()` changed (background sync, Anki day rollover) |
 | `update_deck_options` | `backup-refresh-token` | Re-reads the deck dropdown's options |
-| `update_card_charts` | time-range / refresh-token / deck | Known Cards, Calibration, Retrievability dist., Retention ⇄ Workload |
-| `update_panel_view` (one per `PANEL_VIEWS` panel) | `<panel>-view` / time-range / xaxis-mode / refresh-token / deck | The selected view's figure (cached `_view_figure`, built from `_VIEWS`) + the panel's Range tag; other views aren't computed until picked |
+| `update_card_charts` | time-range / refresh-token / deck | The panels without views: Known Cards, Calibration, Upcoming Reviews, Retention ⇄ Workload |
+| `update_panel_view` (one per `PANEL_VIEWS` panel) | `<panel>-view` / time-range / xaxis-mode / refresh-token / deck | The selected view's figure (cached `_view_figure`, built from `_VIEWS`) ; other views aren't computed until picked |
 
 ### app.py
 
@@ -198,12 +198,12 @@ Slim orchestrator:
 | Part | Contents |
 |------|----------|
 | Stat strip | Known cards (+30-day change), due today (incl. overdue), true retention 30d, days studied of the last 30, scheduled reviews/day, total reviews |
-| Chart grid (`DEFAULT_GRID`) | Known Cards · Retrievability dist. / Daily Reviews · Stability dist. / Retention · FSRS Calibration / Upcoming Reviews · Retention ⇄ Workload |
+| Chart grid (`DEFAULT_GRID`) | Known Cards · Card distributions / Daily Reviews · Study patterns / Retention · FSRS Calibration / Upcoming Reviews (full width) / Load · Retention ⇄ Workload |
 | Forecast Simulator | Controls + projected memorized / reviews per day |
 
-Panel views (tabs): Daily Reviews → Speed, By hour, Fatigue · Retention → Daily (recall rate) · Stability → Difficulty · Upcoming → Load (trend), By intro, By lapses.
+Panel views (tabs): Card distributions = Retrievability / Stability / Difficulty histograms · Daily Reviews = Reviews / Speed (per study day) · Study patterns = success rate By hour / By position in session · Retention = Monthly (vs FSRS) / Daily · Load = scheduled reviews/day Over time / By intro month / By lapses.
 
-**Session mode:** the X-axis toggle switches Daily Reviews (and the Speed, Daily recall, Load and By intro views) to sequential study-day indices, with year-boundary markers drawn as vertical lines.
+**Session mode:** the X-axis toggle switches Daily Reviews (and the Speed, Daily retention, Load over time and By intro views) to sequential study-day indices, with year-boundary markers drawn as vertical lines.
 
 ## Conventions
 
