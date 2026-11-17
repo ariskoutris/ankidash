@@ -195,50 +195,80 @@ def create_efficiency_chart(df, use_sessions=False):
                                   'Sec/card', 'Speed: %{y:.1f} sec/card', use_sessions)
 
 
-def create_daily_reviews_chart(df, load_df=None, use_sessions=False):
+def create_daily_reviews_chart(df, due_df=None, use_sessions=False, display_start=None,
+                               include_backlog=False):
     """
-    Reviews per study day (dots + rolling trend with 95% CI), with the
-    scheduled review rate (Σ 1/interval, from get_load_timeseries) as a line.
-    The x-axis is the date, or a sequential session number with year dividers.
+    Review-answer bars, a trailing seven-day average and estimated due cards.
+    Dates include zero-review days through today; sessions count study days.
+    Input before display_start supplies the calendar average's lookback.
     """
-    if df.empty:
+    has_due = due_df is not None and not due_df.empty
+    if df.empty and not has_due:
         return go.Figure()
 
-    d = df.sort_values('date').reset_index(drop=True)
-    load = (load_df.set_index('date')['load'] if load_df is not None and not load_df.empty
-            else pd.Series(dtype=float))
+    today = pd.Timestamp.now().normalize()
+    d = (df.sort_values('date').copy() if not df.empty
+         else pd.DataFrame(columns=['date', 'daily_reviews', 'minutes']))
+    first = d['date'].min() if not d.empty else due_df['date'].min()
+    start = pd.Timestamp(display_start).normalize() if display_start is not None else first
+    visible = d[d['date'].between(start, today)]
+    due = (due_df.set_index('date')['due_count'].copy() if has_due
+           else pd.Series(dtype=float, index=pd.DatetimeIndex([])))
+    if has_due and include_backlog:
+        due = due + due_df.set_index('date')['backlog_count']
+    due_in_range = due[(due.index >= start) & (due.index <= today)]
+    if visible.empty and (use_sessions or not (due_in_range > 0).any()):
+        return go.Figure()
+
     if use_sessions:
+        d = visible.reset_index(drop=True)
+        d['average'] = d['daily_reviews'].rolling(7, min_periods=1).mean()
         x_values, x_range = d.index, [-0.5, len(d) - 0.5]
-        custom_data, x_title = d['date'], 'Session Number'
-        load_x, load_y = d.index, load.reindex(d['date']).to_numpy()
-        when = '%{customdata[1]}<br>'
+        x_title, average_name = 'Session Number', '7-study-day average'
+        bar_width = 0.8
+        due_x, due_y = d.index, due.reindex(d['date']).to_numpy()
+        when = 'Session %{x}<br>%{customdata[1]}<br>'
     else:
-        x_values, x_range = d['date'], [d['date'].min(), d['date'].max()]
-        custom_data, x_title = None, None
-        load = load[load.index >= d['date'].min()]
-        load_x, load_y = load.index, load.to_numpy()
-        when = ''
+        history_start = pd.Timestamp(df.attrs.get('first_review_date', first))
+        calendar = pd.date_range(max(history_start, start - pd.Timedelta(days=6)), today)
+        d = d.set_index('date')[['daily_reviews', 'minutes']].reindex(calendar, fill_value=0)
+        d['average'] = d['daily_reviews'].rolling(7, min_periods=1).mean()
+        d = d.reindex(pd.date_range(start, today), fill_value=0).rename_axis('date').reset_index()
+        x_values = d['date']
+        x_range = [start - pd.Timedelta(hours=12), today + pd.Timedelta(hours=12)]
+        x_title, average_name = None, '7-day average'
+        bar_width = 0.8 * 86400000
+        due_x, due_y = due_in_range.index, due_in_range.to_numpy()
+        when = '%{customdata[1]}<br>'
 
     color = COLORS['primary']
+    custom_data = pd.DataFrame({
+        'minutes': d['minutes'], 'date': d['date'].dt.strftime('%b %d, %Y'),
+    }).to_numpy()
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=x_values, y=d['daily_reviews'], mode='markers', name='Reviews',
-        marker=dict(size=6, color=color, opacity=0.5, line=dict(width=1, color='#111217')),
-        customdata=np.column_stack([d['minutes'], d['date'].dt.strftime('%b %d, %Y')]),
-        hovertemplate=when + 'Reviews: %{y} (%{customdata[0]:.0f} min)<extra></extra>',
+    fig.add_trace(go.Bar(
+        x=x_values, y=d['daily_reviews'], name='Reviews', width=bar_width,
+        marker=dict(color=color, opacity=0.5), customdata=custom_data,
+        hovertemplate=when + 'Reviews: %{y:.0f} (%{customdata[0]:.0f} min)<extra></extra>',
     ))
-    y_range = _add_trend_with_ci(
-        fig, x_values, d['daily_reviews'].values, color, custom_data, 'Trend', y_min=0)
-    if len(load_y):
+    fig.add_trace(go.Scatter(
+        x=x_values, y=d['average'], mode='lines', name=average_name,
+        line=dict(color=color, width=2), customdata=custom_data,
+        hovertemplate=when + average_name + ': %{y:.1f}<extra></extra>',
+    ))
+    finite_due = due_y[np.isfinite(due_y)]
+    if len(finite_due):
+        due_name = 'Estimated due + backlog' if include_backlog else 'Estimated due'
         fig.add_trace(go.Scatter(
-            x=load_x, y=load_y, mode='lines', name='Scheduled',
+            x=due_x, y=due_y, mode='lines', name=due_name,
             line=dict(color=COLORS['warning'], width=1.5),
-            hovertemplate='Scheduled: %{y:.0f}/day<extra></extra>',
+            hovertemplate=due_name + ': %{y:.0f} cards<extra></extra>',
         ))
-        if y_range is not None:
-            y_range[1] = max(y_range[1], np.nanmax(load_y) * 1.03)
 
-    fig.update_layout(title='Daily Reviews', xaxis_title=x_title, yaxis_title='Reviews',
+    peak = max(d['daily_reviews'].max(), d['average'].max(), finite_due.max(initial=0))
+    y_range = [0, max(1, peak * 1.05)]
+
+    fig.update_layout(title='Daily Reviews', xaxis_title=x_title, yaxis_title='Count',
                       hovermode='x unified', **DARK_CHART_LAYOUT)
     fig.update_xaxes(range=x_range, **DARK_CHART_AXIS)
     fig.update_yaxes(range=y_range, **DARK_CHART_AXIS)

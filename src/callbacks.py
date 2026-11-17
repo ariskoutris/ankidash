@@ -43,6 +43,7 @@ from .charts_card import (
 from .data_loader import (
     per_db,
     get_daily_reviews,
+    get_estimated_due,
     get_card_data,
     get_future_load_forecast,
     get_overview_stats,
@@ -463,13 +464,19 @@ def run_forecast_simulation(_n, days, retention, new_per_day, max_reviews, deck_
 # Callbacks: Panels with views (PANEL_VIEWS); only the selected view is built
 # ---------------------------------------------------------------------------
 
+def _daily_reviews_figure(deck_id, days, cutoff, use_sessions, include_backlog=False):
+    return create_daily_reviews_chart(
+        get_daily_reviews(None if days is None else days + 6, deck_id=deck_id),
+        due_df=since(get_estimated_due(deck_id=deck_id), cutoff),
+        use_sessions=use_sessions, display_start=cutoff, include_backlog=include_backlog,
+    )
+
+
 # view -> (title, figure builder, message when there's nothing to plot; None =
 # the Range filter's).
 # Builders take (deck_id, review_days, cutoff, use_sessions).
 _VIEWS = {
-    'daily-reviews': ('Daily Reviews', lambda d, days, cut, ses: create_daily_reviews_chart(
-        get_daily_reviews(days, deck_id=d),
-        load_df=since(get_load_timeseries(deck_id=d), cut), use_sessions=ses), None),
+    'daily-reviews': ('Daily Reviews', _daily_reviews_figure, None),
     'review-speed': ('Review Speed', lambda d, days, cut, ses: create_efficiency_chart(
         get_session_data(days, deck_id=d), use_sessions=ses), None),
     'hourly': ('Hourly Performance', lambda d, days, cut, ses: create_hourly_chart(
@@ -505,12 +512,13 @@ def _introduced_since(deck_id, cutoff):
 
 
 @per_db
-def _view_figure(view, deck_value, time_range, xaxis_mode):
+def _view_figure(view, deck_value, time_range, xaxis_mode, include_backlog=False):
     """One panel view's figure (cached)."""
     title, build, message = _VIEWS[view]
     review_days = parse_time_range(time_range)
-    fig = build(parse_deck(deck_value), review_days, range_cutoff(review_days),
-                xaxis_mode == 'sessions')
+    args = (parse_deck(deck_value), review_days, range_cutoff(review_days), xaxis_mode == 'sessions')
+    fig = (build(*args, include_backlog=include_backlog) if view == 'daily-reviews'
+           else build(*args))
     return _dates_as_ms(*_or_empty((fig, title, message or _no_reviews(review_days))))[0]
 
 
@@ -519,7 +527,25 @@ def update_panel_view(view, time_range, xaxis_mode, _refresh_token, deck_value):
     return _view_figure(view, deck_value, time_range, xaxis_mode)
 
 
+@callback(
+    Output('chart-daily-reviews', 'figure'),
+    Output('daily-reviews-options', 'style'),
+    Input('chart-daily-reviews-view', 'value'),
+    Input('session-time-range', 'value'),
+    Input('xaxis-mode', 'value'),
+    Input('backup-refresh-token', 'data'),
+    Input('deck-filter', 'value'),
+    Input('daily-reviews-backlog', 'value'),
+)
+def update_daily_reviews_panel(view, time_range, xaxis_mode, _refresh_token, deck_value, backlog):
+    fig = _view_figure(view, deck_value, time_range, xaxis_mode,
+                       include_backlog='backlog' in (backlog or []))
+    return fig, {} if view == 'daily-reviews' else {'display': 'none'}
+
+
 for _panel in PANEL_VIEWS:
+    if _panel == 'chart-daily-reviews':
+        continue
     callback(
         Output(_panel, 'figure'),
         [Input(f'{_panel}-view', 'value'),

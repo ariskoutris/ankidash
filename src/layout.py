@@ -59,6 +59,15 @@ def _grid_panel(chart_id, width):
     return html.Div([
         html.Div([
             views and _segmented(f'{chart_id}-view', views, small=True),
+            html.Div(
+                dcc.Checklist(
+                    id='daily-reviews-backlog',
+                    options=[{'label': 'Include backlog', 'value': 'backlog'}], value=[],
+                    persistence=True, persistence_type='local', className='backlog-toggle',
+                ),
+                id='daily-reviews-options',
+                title='Add cards overdue at the start of each date to the estimated due count.',
+            ) if chart_id == 'chart-daily-reviews' else None,
             html.Span('⠿', className='grid-panel__grip', title='Drag to move'),
         ], className='grid-panel__corner'),
         dcc.Graph(id=chart_id, config={'displayModeBar': False}, responsive=True,

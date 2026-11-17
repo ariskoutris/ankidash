@@ -8,7 +8,7 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import lru_cache, wraps
 from datetime import datetime, timedelta
 
@@ -95,11 +95,14 @@ def build_deck_filter(deck_id: int | None = None) -> str:
 # SESSION DATA
 # =============================================================================
 
-def build_time_filter(review_days: int | None = None) -> str:
-    """SQL fragment limiting reviews to the last N days ("" for all)."""
+def build_time_filter(review_days: int | None = None, *, whole_days=False) -> str:
+    """SQL fragment for the last N days, optionally starting at local midnight."""
     if not review_days:
         return ""
-    cutoff_timestamp = (datetime.now() - timedelta(days=review_days)).timestamp()
+    cutoff = datetime.now() - timedelta(days=review_days)
+    if whole_days:
+        cutoff = cutoff.replace(hour=0, minute=0, second=0, microsecond=0)
+    cutoff_timestamp = cutoff.timestamp()
     return f"AND r.id/1000 >= {cutoff_timestamp}"
 
 
@@ -184,10 +187,10 @@ def get_hourly_stats(review_days: int | None = None, deck_id: int | None = None)
 
 @per_db
 def get_daily_reviews(review_days: int | None = None, deck_id: int | None = None) -> pd.DataFrame:
-    """Get daily review statistics"""
+    """Daily local counts/minutes, with the history's first_review_date in attrs."""
     conn = connect_db()
 
-    review_filter = build_time_filter(review_days)
+    review_filter = build_time_filter(review_days, whole_days=True)
     deck_filter = build_deck_filter(deck_id)
 
     query = f"""
@@ -208,11 +211,16 @@ def get_daily_reviews(review_days: int | None = None, deck_id: int | None = None
     """
 
     df = pd.read_sql_query(query, conn)
-    conn.close()
-
     if not df.empty:
         df['date'] = pd.to_datetime(df['review_date'])
         df['success_rate'] = (df['daily_success'] / df['daily_reviews'] * 100).fillna(0)
+        first_date = conn.execute(f"""
+            SELECT date(MIN(r.id)/1000, 'unixepoch', 'localtime')
+            FROM revlog r JOIN cards c ON r.cid = c.id
+            WHERE r.id > 0 AND r.type != 4 AND c.queue != -1 {deck_filter}
+        """).fetchone()[0]
+        df.attrs['first_review_date'] = pd.Timestamp(first_date)
+    conn.close()
 
     return df
 
@@ -378,6 +386,50 @@ def get_load_timeseries(deck_id: int | None = None) -> pd.DataFrame:
     full = pd.date_range(daily.index.min(), today, freq='D')
     load = daily.reindex(full, fill_value=0.0).cumsum()
     return pd.DataFrame({'date': load.index, 'load': load.to_numpy()})
+
+
+@per_db
+def get_estimated_due(deck_id: int | None = None) -> pd.DataFrame:
+    """Reconstruct due cards and start-of-day backlog from positive logged intervals.
+
+    Each interval runs until the next review or reschedule, including that
+    event's date. Current deck membership and suspension determine inclusion.
+    Learning repetitions within a day contribute to review answers only.
+    """
+    with closing(connect_db()) as conn:
+        events = pd.read_sql_query(f"""
+            SELECT r.cid, r.id, r.ivl,
+                   date(r.id/1000, 'unixepoch', 'localtime') AS date
+            FROM revlog r JOIN cards c ON r.cid = c.id
+            WHERE r.id > 0 AND r.type IN (0, 1, 2, 3, 4) AND c.queue != -1
+              {build_deck_filter(deck_id)}
+            ORDER BY r.cid, r.id
+        """, conn)
+    if events.empty:
+        return pd.DataFrame(columns=['date', 'due_count', 'backlog_count'])
+
+    events['date'] = pd.to_datetime(events['date'])
+    today = pd.Timestamp.now().normalize()
+    events = events[events['date'] <= today].copy()
+    if events.empty:
+        return pd.DataFrame(columns=['date', 'due_count', 'backlog_count'])
+    first = events['date'].min()
+    dates = pd.date_range(first, today)
+    end = events.groupby('cid')['date'].shift(-1).fillna(today).clip(upper=today)
+    active = (events['ivl'] > 0) & (events['ivl'] <= (end - events['date']).dt.days)
+    due = events.loc[active, 'date'] + pd.to_timedelta(events.loc[active, 'ivl'], unit='D')
+    due_offsets = (due - first).dt.days.to_numpy()
+    end_offsets = (end[active] - first).dt.days.to_numpy()
+
+    due_counts = np.zeros(len(dates), dtype=int)
+    np.add.at(due_counts, due_offsets, 1)
+    backlog_changes = np.zeros(len(dates) + 1, dtype=int)
+    np.add.at(backlog_changes, due_offsets + 1, 1)
+    np.add.at(backlog_changes, end_offsets + 1, -1)
+    return pd.DataFrame({
+        'date': dates, 'due_count': due_counts,
+        'backlog_count': backlog_changes[:-1].cumsum(),
+    })
 
 
 @per_db

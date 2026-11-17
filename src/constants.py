@@ -223,6 +223,12 @@ INDEX_STRING = '''
                 user-select: none; touch-action: none;
                 opacity: 0; transition: opacity 0.15s;
             }
+            .backlog-toggle label {
+                display: flex; align-items: center; gap: 4px;
+                color: #8b8fa3; font-size: 10px; cursor: pointer;
+                white-space: nowrap;
+            }
+            .backlog-toggle input { margin: 0; accent-color: #f0b429; }
             .grid-panel:hover .grid-panel__grip,
             .grid-panel.is-moving .grid-panel__grip { opacity: 1; }
             .grid-panel__grip:hover { background: #2a2d3a; color: #e0e0e0; }
@@ -415,9 +421,9 @@ INDEX_STRING = '''
         (function () {
             var HINTS = {
                 'daily-reviews': {
-                    title: 'Cards reviewed each study day, with the scheduled review rate: the reviews per day your current intervals call for. Reviewing less than it builds a backlog.',
+                    title: 'Bars count review answers, including learning repetitions, with a trailing 7-day average and zero-review dates. Today may be partial. Sessions mode uses study days. Estimated due reconstructs cards due from recorded positive intervals; Include backlog adds overdue cards at the start of each date. Past rescheduling, deck membership and suspension changes can affect the estimate.',
                     x: 'Calendar date (or session index in sessions mode).',
-                    y: 'Reviews per day.'
+                    y: 'Bars count review answers; Estimated due counts cards.'
                 },
                 'retention': {
                     title: 'Share of reviews recalled each month vs what FSRS predicted. Reviews within a day of the previous one (learning steps) are left out.',

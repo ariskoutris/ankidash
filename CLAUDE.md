@@ -76,9 +76,10 @@ Simple path helpers. Key exports:
 Data layer. Plain SQL goes through `connect_db()` (sqlite3); anything Anki computes (FSRS retrievability, future-due counts, rollover, deck names) goes through `open_collection()`, which opens data/anki.db as an Anki `Collection` under a lock (the backend raises DBError on concurrent opens; Dash runs callbacks in parallel). `deck_search(deck_id)` is the Anki-search twin of `build_deck_filter`. Every function a callback calls is wrapped in `@per_db`: an `lru_cache` keyed on (anki.db inode, current hour). Sync and upload `os.replace` the file, so the inode changes; mtime can't be used because Anki writes to the file itself on first use after a download. Cached DataFrames are shared, so never mutate them in place.
 
 **Session-level queries:**
-- `get_daily_reviews(review_days)` – reviews, successes and minutes per day
+- `get_daily_reviews(review_days)` – reviews, successes and minutes per local calendar day, with `first_review_date` in DataFrame attrs for calendar-average padding
 - `get_session_data(review_days)` / `get_hourly_stats(review_days)` – per-day success rate + speed, per-hour stats (panel views)
-- `get_load_timeseries()` – Σ(1/interval) per day, reconstructed from the revlog (Daily Reviews' "Scheduled" line)
+- `get_load_timeseries()` – Σ(1/interval) per day, reconstructed from the revlog (Load Trend)
+- `get_estimated_due()` – daily due-card counts and start-of-day backlog reconstructed from positive logged intervals, including recorded reschedules; uses current deck membership and excludes currently suspended cards
 
 **Card-level queries:**
 - `get_card_data()` – learning/review cards: stability, difficulty, retrievability via Anki's SQL functions (`extract_fsrs_variable`, `extract_fsrs_retrievability`; values rounded back from float32)
@@ -149,13 +150,13 @@ Layout builders:
 - `DEFAULT_GRID` – the chart grid's charts, order and default widths
 - `PANEL_VIEWS` – panels with alternate views (panel id → [(tab label, view)], first = default; a panel's views share axes or show the same quantity another way), picked with small `_segmented` tabs in the panel's corner (`<panel>-view`, remembered via persistence)
 - `_segmented(id, options)` – top-bar toggle (Range, X-axis): `dcc.RadioItems` styled by the `.segmented` CSS class, value remembered via Dash `persistence`; the deck dropdown starts from `data/last_view.json`
-- `_grid_panel(id, width)` – grid chart panel: move grip, resize handle, and view tabs for `PANEL_VIEWS` panels
+- `_grid_panel(id, width)` – grid chart panel: move grip, resize handle, view tabs for `PANEL_VIEWS` panels, and a locally persisted Include backlog checkbox for Daily Reviews
 - `create_main_layout()` – assembles the full page layout (top bar includes the `last-sync-indicator` span next to Sync/Upload, plus the hidden `ankiweb-login` panel; `data-poll` interval + `data-version` store; `grid-reset` button under the grid)
 
 ### charts_session.py
 
 - Helpers: `get_time_period_markers()`, `add_session_time_markers()`, `_add_trend_with_ci()`
-- Charts: `create_daily_reviews_chart` (dots + rolling trend + scheduled-rate line), `create_future_load_chart`; views: `create_hourly_chart`, `create_success_rate_chart`, `create_efficiency_chart` (both via `_session_scatter_chart`)
+- Charts: `create_daily_reviews_chart` (review-answer bars + trailing 7-calendar-day average including zero-review dates through today + Estimated due line with optional backlog; Sessions uses a 7-study-day average), `create_future_load_chart`; views: `create_hourly_chart`, `create_success_rate_chart`, `create_efficiency_chart` (both via `_session_scatter_chart`)
 
 ### charts_card.py
 
@@ -180,7 +181,8 @@ All `@callback` functions + `parse_time_range` utility. The chart callbacks' fig
 | `refresh_on_new_data` | `data-poll` (60s) | Bumps `backup-refresh-token` when `data_version()` changed (background sync, Anki day rollover) |
 | `update_deck_options` | `backup-refresh-token` | Re-reads the deck dropdown's options |
 | `update_card_charts` | time-range / refresh-token / deck | The panels without views: Known Cards, Calibration, Upcoming Reviews, Retention ⇄ Workload |
-| `update_panel_view` (one per `PANEL_VIEWS` panel) | `<panel>-view` / time-range / xaxis-mode / refresh-token / deck | The selected view's figure (cached `_view_figure`, built from `_VIEWS`) ; other views aren't computed until picked |
+| `update_daily_reviews_panel` | Daily Reviews view / time-range / xaxis-mode / refresh-token / deck / Include backlog | Cached selected figure; backlog checkbox shown in Reviews view |
+| `update_panel_view` (other `PANEL_VIEWS` panels) | `<panel>-view` / time-range / xaxis-mode / refresh-token / deck | The selected view's figure (cached `_view_figure`, built from `_VIEWS`) ; other views aren't computed until picked |
 
 ### app.py
 
