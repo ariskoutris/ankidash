@@ -11,9 +11,6 @@ data/*
 *.bak
 *~
 
-# Agent instruction files
-AGENTS.md
-
 # OS specific files
 .DS_Store
 .DS_Store?
