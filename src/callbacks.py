@@ -58,6 +58,7 @@ from .data_loader import (
     get_session_dates,
     get_deck_list,
     data_version,
+    anki_today,
 )
 from .fsrs_engine import (
     get_known_words_timeseries,
@@ -78,9 +79,9 @@ def parse_time_range(time_range):
 
 
 def range_cutoff(review_days):
-    """First date shown for a Range of review_days (None = all time)."""
+    """First Anki day shown for a Range of review_days (None = all time)."""
     return (None if review_days is None
-            else pd.Timestamp(datetime.now().date()) - pd.Timedelta(days=review_days))
+            else pd.Timestamp(anki_today()) - pd.Timedelta(days=review_days))
 
 
 def since(df, cutoff):
@@ -467,7 +468,7 @@ def run_forecast_simulation(_n, days, retention, new_per_day, max_reviews, deck_
 def _daily_reviews_figure(deck_id, days, cutoff, use_sessions, include_backlog=False):
     return create_daily_reviews_chart(
         get_daily_reviews(None if days is None else days + 6, deck_id=deck_id),
-        due_df=since(get_estimated_due(deck_id=deck_id), cutoff),
+        pd.Timestamp(anki_today()), due_df=since(get_estimated_due(deck_id=deck_id), cutoff),
         use_sessions=use_sessions, display_start=cutoff, include_backlog=include_backlog,
     )
 

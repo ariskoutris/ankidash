@@ -76,10 +76,10 @@ Simple path helpers. Key exports:
 Data layer. Plain SQL goes through `connect_db()` (sqlite3); anything Anki computes (FSRS retrievability, future-due counts, rollover, deck names) goes through `open_collection()`, which opens data/anki.db as an Anki `Collection` under a lock (the backend raises DBError on concurrent opens; Dash runs callbacks in parallel). `deck_search(deck_id)` is the Anki-search twin of `build_deck_filter`. Every function a callback calls is wrapped in `@per_db`: an `lru_cache` keyed on (anki.db inode, current hour). Sync and upload `os.replace` the file, so the inode changes; mtime can't be used because Anki writes to the file itself on first use after a download. Cached DataFrames are shared, so never mutate them in place.
 
 **Session-level queries:**
-- `get_daily_reviews(review_days)` – reviews, successes and minutes per local calendar day, with `first_review_date` in DataFrame attrs for calendar-average padding
+- `get_daily_reviews(review_days)` – reviews, successes and minutes per Anki day, with `first_review_date` in DataFrame attrs for calendar-average padding
 - `get_session_data(review_days)` / `get_hourly_stats(review_days)` – per-day success rate + speed, per-hour stats (panel views)
 - `get_load_timeseries()` – Σ(1/interval) per day, reconstructed from the revlog (Load Trend)
-- `get_estimated_due()` – daily due-card counts and start-of-day backlog reconstructed from positive logged intervals, including recorded reschedules; uses current deck membership and excludes currently suspended cards
+- `get_estimated_due()` – due-card counts and start-of-day backlog per Anki day, reconstructed from the revlog: a review's interval counts from its day, a reschedule's (type 4) from the card's last review (how Anki logs FSRS rescheduling and Set Due Date); cards rescheduled into the past or left in a learning step overnight join the backlog; filtered-deck previews are ignored. Uses current deck membership and excludes currently suspended cards; today's values match Anki's due today + overdue
 
 **Card-level queries:**
 - `get_card_data()` – learning/review cards: stability, difficulty, retrievability via Anki's SQL functions (`extract_fsrs_variable`, `extract_fsrs_retrievability`; values rounded back from float32)
@@ -95,6 +95,7 @@ Data layer. Plain SQL goes through `connect_db()` (sqlite3); anything Anki compu
 - `data_version()` – [anki.db inode, Anki's current day]; the page polls it to know when to refresh
 
 **Key SQL conventions:**
+- Anki day: `anki_date_sql()` (local date shifted back by the rollover hour); `anki_today()` is Anki's current day
 - `r.type != 4` excludes manual reschedules
 - `c.queue != -1` excludes suspended cards
 - Review timestamps are `r.id/1000` (ms → seconds since epoch)
@@ -156,7 +157,7 @@ Layout builders:
 ### charts_session.py
 
 - Helpers: `get_time_period_markers()`, `add_session_time_markers()`, `_add_trend_with_ci()`
-- Charts: `create_daily_reviews_chart` (review-answer bars + trailing 7-calendar-day average including zero-review dates through today + Estimated due line with optional backlog; Sessions uses a 7-study-day average), `create_future_load_chart`; views: `create_hourly_chart`, `create_success_rate_chart`, `create_efficiency_chart` (both via `_session_scatter_chart`)
+- Charts: `create_daily_reviews_chart` (per Anki day, given Anki's today: review-answer bars + trailing 7-calendar-day average including zero-review dates through today + Estimated due line with optional backlog; Sessions uses a 7-study-day average), `create_future_load_chart`; views: `create_hourly_chart`, `create_success_rate_chart`, `create_efficiency_chart` (both via `_session_scatter_chart`)
 
 ### charts_card.py
 

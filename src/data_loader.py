@@ -10,7 +10,7 @@ import threading
 import time
 from contextlib import closing, contextmanager
 from functools import lru_cache, wraps
-from datetime import datetime, timedelta
+from datetime import datetime, time as dtime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -95,15 +95,21 @@ def build_deck_filter(deck_id: int | None = None) -> str:
 # SESSION DATA
 # =============================================================================
 
+def anki_date_sql(ms: str = 'r.id') -> str:
+    """SQL for the Anki day (date before the rollover hour) of a millisecond timestamp."""
+    return f"date({ms}/1000, 'unixepoch', 'localtime', '-{get_rollover_hour()} hours')"
+
+
 def build_time_filter(review_days: int | None = None, *, whole_days=False) -> str:
-    """SQL fragment for the last N days, optionally starting at local midnight."""
+    """SQL fragment for the last N days, optionally starting where that Anki day starts."""
     if not review_days:
         return ""
-    cutoff = datetime.now() - timedelta(days=review_days)
     if whole_days:
-        cutoff = cutoff.replace(hour=0, minute=0, second=0, microsecond=0)
-    cutoff_timestamp = cutoff.timestamp()
-    return f"AND r.id/1000 >= {cutoff_timestamp}"
+        cutoff = datetime.combine(anki_today() - timedelta(days=review_days),
+                                  dtime(get_rollover_hour()))
+    else:
+        cutoff = datetime.now() - timedelta(days=review_days)
+    return f"AND r.id/1000 >= {cutoff.timestamp()}"
 
 
 @per_db
@@ -187,7 +193,7 @@ def get_hourly_stats(review_days: int | None = None, deck_id: int | None = None)
 
 @per_db
 def get_daily_reviews(review_days: int | None = None, deck_id: int | None = None) -> pd.DataFrame:
-    """Daily local counts/minutes, with the history's first_review_date in attrs."""
+    """Counts/minutes per Anki day, with the history's first_review_date in attrs."""
     conn = connect_db()
 
     review_filter = build_time_filter(review_days, whole_days=True)
@@ -195,7 +201,7 @@ def get_daily_reviews(review_days: int | None = None, deck_id: int | None = None
 
     query = f"""
         SELECT
-            date(r.id/1000, 'unixepoch', 'localtime') as review_date,
+            {anki_date_sql()} as review_date,
             COUNT(*) as daily_reviews,
             SUM(CASE WHEN r.ease >= 2 THEN 1 ELSE 0 END) as daily_success,
             SUM(r.time) / 60000.0 as minutes
@@ -215,7 +221,7 @@ def get_daily_reviews(review_days: int | None = None, deck_id: int | None = None
         df['date'] = pd.to_datetime(df['review_date'])
         df['success_rate'] = (df['daily_success'] / df['daily_reviews'] * 100).fillna(0)
         first_date = conn.execute(f"""
-            SELECT date(MIN(r.id)/1000, 'unixepoch', 'localtime')
+            SELECT {anki_date_sql('MIN(r.id)')}
             FROM revlog r JOIN cards c ON r.cid = c.id
             WHERE r.id > 0 AND r.type != 4 AND c.queue != -1 {deck_filter}
         """).fetchone()[0]
@@ -390,42 +396,47 @@ def get_load_timeseries(deck_id: int | None = None) -> pd.DataFrame:
 
 @per_db
 def get_estimated_due(deck_id: int | None = None) -> pd.DataFrame:
-    """Reconstruct due cards and start-of-day backlog from positive logged intervals.
+    """Due cards and start-of-day backlog per Anki day, reconstructed from the revlog.
 
-    Each interval runs until the next review or reschedule, including that
-    event's date. Current deck membership and suspension determine inclusion.
-    Learning repetitions within a day contribute to review answers only.
+    A review's interval counts from its day, a reschedule's (type 4) from the
+    card's last review, which is how Anki logs FSRS rescheduling and Set Due
+    Date. The card is due on the resulting day and in the backlog of each later
+    day through the day of its next review or reschedule. A card rescheduled
+    to a day already past, or still in a learning step when its day ends, is in
+    the backlog from the next day. Filtered-deck answers without a new interval
+    (previews, cramming) leave the schedule alone. Current deck membership and
+    suspension determine inclusion.
     """
     with closing(connect_db()) as conn:
         events = pd.read_sql_query(f"""
-            SELECT r.cid, r.id, r.ivl,
-                   date(r.id/1000, 'unixepoch', 'localtime') AS date
+            SELECT r.cid, r.ivl, r.type, {anki_date_sql()} AS date
             FROM revlog r JOIN cards c ON r.cid = c.id
-            WHERE r.id > 0 AND r.type IN (0, 1, 2, 3, 4) AND c.queue != -1
-              {build_deck_filter(deck_id)}
+            WHERE r.id > 0 AND r.type IN (0, 1, 2, 3, 4) AND (r.type != 3 OR r.ivl > 0)
+              AND c.queue != -1 {build_deck_filter(deck_id)}
             ORDER BY r.cid, r.id
         """, conn)
-    if events.empty:
-        return pd.DataFrame(columns=['date', 'due_count', 'backlog_count'])
-
+    today = pd.Timestamp(anki_today())
     events['date'] = pd.to_datetime(events['date'])
-    today = pd.Timestamp.now().normalize()
-    events = events[events['date'] <= today].copy()
+    events = events[events['date'] <= today]
     if events.empty:
         return pd.DataFrame(columns=['date', 'due_count', 'backlog_count'])
-    first = events['date'].min()
-    dates = pd.date_range(first, today)
-    end = events.groupby('cid')['date'].shift(-1).fillna(today).clip(upper=today)
-    active = (events['ivl'] > 0) & (events['ivl'] <= (end - events['date']).dt.days)
-    due = events.loc[active, 'date'] + pd.to_timedelta(events.loc[active, 'ivl'], unit='D')
-    due_offsets = (due - first).dt.days.to_numpy()
-    end_offsets = (end[active] - first).dt.days.to_numpy()
 
-    due_counts = np.zeros(len(dates), dtype=int)
-    np.add.at(due_counts, due_offsets, 1)
+    dates = pd.date_range(events['date'].min(), today)
+    day = (events['date'] - dates[0]).dt.days
+    cid = events['cid']
+    end = day.groupby(cid).shift(-1).fillna(len(dates) - 1).astype(int)
+    answered = events['type'] != 4
+    base = day.where(answered, day.where(answered).groupby(cid).ffill()).fillna(day)
+    due = (base + events['ivl']).astype(int)
+    scheduled = (events['ivl'] > 0) & (due > day)
+    carried = (events['ivl'] != 0) & ~scheduled
+    start = due.where(scheduled, day + 1)
+    active = (scheduled | carried) & (start <= end)
+
+    due_counts = np.bincount(start[active & scheduled], minlength=len(dates))
     backlog_changes = np.zeros(len(dates) + 1, dtype=int)
-    np.add.at(backlog_changes, due_offsets + 1, 1)
-    np.add.at(backlog_changes, end_offsets + 1, -1)
+    np.add.at(backlog_changes, (start + scheduled)[active], 1)
+    np.add.at(backlog_changes, (end + 1)[active], -1)
     return pd.DataFrame({
         'date': dates, 'due_count': due_counts,
         'backlog_count': backlog_changes[:-1].cumsum(),
@@ -504,7 +515,7 @@ def data_version() -> list | None:
     return [inode, day.isoformat()]
 
 
-def _anki_today():
+def anki_today():
     """Anki's current day: reviews before the rollover hour belong to the previous day."""
     return (datetime.now() - timedelta(hours=get_rollover_hour())).date()
 
@@ -531,7 +542,7 @@ def get_study_stats(deck_id: int | None = None) -> dict:
     }
     conn.close()
 
-    today = _anki_today()
+    today = anki_today()
     day = today if today in study_dates else today - timedelta(days=1)
     streak = 0
     while day in study_dates:
@@ -570,7 +581,7 @@ def get_future_load_forecast(days_ahead: int = 60, deck_id: int | None = None) -
     Returns DataFrame with columns: date, due_count, ma7 (7-day moving average)
     """
     due = _future_due(deck_id)
-    today = _anki_today()
+    today = anki_today()
     out = pd.DataFrame({
         'date': [today + timedelta(days=d) for d in range(days_ahead)],
         'due_count': [due.get(d, 0) for d in range(days_ahead)],

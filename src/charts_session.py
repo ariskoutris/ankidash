@@ -195,18 +195,19 @@ def create_efficiency_chart(df, use_sessions=False):
                                   'Sec/card', 'Speed: %{y:.1f} sec/card', use_sessions)
 
 
-def create_daily_reviews_chart(df, due_df=None, use_sessions=False, display_start=None,
+def create_daily_reviews_chart(df, today, due_df=None, use_sessions=False, display_start=None,
                                include_backlog=False):
     """
-    Review-answer bars, a trailing seven-day average and estimated due cards.
-    Dates include zero-review days through today; sessions count study days.
-    Input before display_start supplies the calendar average's lookback.
+    Review-answer bars, a trailing seven-day average and estimated due cards
+    per Anki day. Dates include zero-review days through today (Anki's current
+    day); sessions count study days. Input before display_start supplies the
+    calendar average's lookback.
     """
     has_due = due_df is not None and not due_df.empty
     if df.empty and not has_due:
         return go.Figure()
 
-    today = pd.Timestamp.now().normalize()
+    today = pd.Timestamp(today).normalize()
     d = (df.sort_values('date').copy() if not df.empty
          else pd.DataFrame(columns=['date', 'daily_reviews', 'minutes']))
     first = d['date'].min() if not d.empty else due_df['date'].min()
